@@ -2,6 +2,16 @@
 
 Ứng dụng Windows Desktop (`.NET 10` / WPF + Win32 & WinRT Interop, đóng gói 1 file `.exe` độc lập) kết hợp bảo vệ thao tác bàn phím/chuột với bộ công cụ làm việc hàng ngày: Thanh lệnh nhanh, Clipboard & Snippets, Chụp vùng đọc chữ OCR offline, Hút mã màu màn hình, Tiện ích cửa sổ và Điều khiển máy tính từ xa qua Điện thoại (Phone Web Remote nội bộ Wi-Fi/LAN).
 
+## Giao diện minh họa (UI Preview)
+
+| Khóa & Bảo mật theo từng thiết bị / hàng phím | Thanh lệnh nhanh (Command Palette) |
+| --- | --- |
+| ![Cài đặt khóa thiết bị](docs/screenshots/settings-lock.jpg) | ![Thanh lệnh nhanh](docs/screenshots/command-palette.png) |
+
+| Widget nổi Liquid Glass trên Desktop | Mở khóa vân tay / Windows Hello |
+| --- | --- |
+| ![Widget nổi Desktop](docs/screenshots/desktop-widget.png) | ![Hộp thoại mở khóa vân tay](docs/screenshots/unlock-dialog.jpg) |
+
 ## Tính năng thực tế
 
 ### A. 🎨 Studio Chủ đề Đa sắc, Bộ Icon Vector & Hệ thống Widget Liquid Glass
