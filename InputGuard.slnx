@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/InputGuard.Core/InputGuard.Core.csproj" />
+    <Project Path="src/InputGuard.App/InputGuard.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/InputGuard.Tests/InputGuard.Tests.csproj" />
+  </Folder>
+</Solution>

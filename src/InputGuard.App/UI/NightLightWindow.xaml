@@ -1,0 +1,14 @@
+<Window x:Class="InputGuard.App.UI.NightLightWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="InputGuard Eye Care Filter"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        IsHitTestVisible="False"
+        Focusable="False">
+    <Rectangle x:Name="WarmTintLayer" Fill="#30FF8800" IsHitTestVisible="False" />
+</Window>

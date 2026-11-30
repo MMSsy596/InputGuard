@@ -1,0 +1,664 @@
+<Window x:Class="InputGuard.App.UI.DynamicIslandWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="InputGuard Dynamic Island"
+        Width="720"
+        Height="126"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="{x:Null}"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        AllowDrop="True"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        RenderOptions.BitmapScalingMode="HighQuality"
+        Deactivated="OnIslandDeactivated">
+
+    <!-- Transparent root canvas: alpha=0 areas outside CapsuleOuterHost are 100% OS click-through -->
+    <Grid Background="{x:Null}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0">
+
+        <!-- Physics Transform Wrapper (Squash, Stretch & Elastic Rubber-Band Pull) -->
+        <Grid x:Name="CapsuleOuterHost"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Top"
+              RenderTransformOrigin="0.5,0.0"
+              PreviewDragOver="OnIslandPreviewDragOver"
+              PreviewDragLeave="OnIslandPreviewDragLeave"
+              PreviewDrop="OnIslandPreviewDrop"
+              MouseWheel="OnIslandMouseWheel"
+              MouseDown="OnIslandMouseDown"
+              MouseMove="OnCapsuleMouseMove"
+              MouseEnter="OnIslandMouseEnter"
+              MouseLeave="OnIslandMouseLeave">
+            <Grid.RenderTransform>
+                <TransformGroup>
+                    <ScaleTransform x:Name="CapsuleScale" ScaleX="1" ScaleY="1" />
+                    <TranslateTransform x:Name="CapsuleTranslate" X="0" Y="0" />
+                </TransformGroup>
+            </Grid.RenderTransform>
+
+            <!-- Soft Ambient Aura Shadow (Tints dynamically to Album Art / Event Color) -->
+            <Border x:Name="AmbientGlowShadow"
+                    Width="{Binding ElementName=CapsuleBorder, Path=Width}"
+                    Height="{Binding ElementName=CapsuleBorder, Path=Height}"
+                    CornerRadius="{Binding ElementName=CapsuleBorder, Path=CornerRadius}"
+                    Background="{DynamicResource BgCardBrush}"
+                    IsHitTestVisible="False">
+                <Border.Effect>
+                    <DropShadowEffect x:Name="IslandDropShadow"
+                                      Color="#38BDF8"
+                                      BlurRadius="22"
+                                      ShadowDepth="4"
+                                      Direction="270"
+                                      Opacity="0.28" />
+                </Border.Effect>
+            </Border>
+
+            <!-- Main Morphing Liquid Glass Capsule -->
+            <Border x:Name="CapsuleBorder"
+                    Width="168"
+                    Height="36"
+                    CornerRadius="18"
+                    BorderThickness="1.35"
+                    ClipToBounds="True">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop x:Name="IslandBgStop1" Color="#EE070B14" Offset="0.0" />
+                        <GradientStop x:Name="IslandBgStop2" Color="#F40F172A" Offset="0.55" />
+                        <GradientStop x:Name="IslandBgStop3" Color="#EE131E35" Offset="1.0" />
+                    </LinearGradientBrush>
+                </Border.Background>
+                <Border.BorderBrush>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop x:Name="RimTopStop" Color="#AAFFFFFF" Offset="0.0" />
+                        <GradientStop x:Name="RimMidStop" Color="#30FFFFFF" Offset="0.45" />
+                        <GradientStop x:Name="RimAccentStop" Color="#8838BDF8" Offset="1.0" />
+                    </LinearGradientBrush>
+                </Border.BorderBrush>
+
+                <Grid>
+                    <!-- Layer A: Top Specular Glass Refraction Highlight -->
+                    <Border VerticalAlignment="Top"
+                            Height="18"
+                            IsHitTestVisible="False"
+                            Opacity="0.55">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                <GradientStop Color="#38FFFFFF" Offset="0.0" />
+                                <GradientStop Color="#00FFFFFF" Offset="1.0" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+
+                    <!-- Layer B: visionOS Interactive Cursor Specular Spotlight -->
+                    <Rectangle x:Name="CursorSpotlightLayer"
+                               IsHitTestVisible="False"
+                               Opacity="0.0">
+                        <Rectangle.Fill>
+                            <RadialGradientBrush x:Name="CursorSpotlightBrush"
+                                                 Center="0.5,0.5"
+                                                 GradientOrigin="0.5,0.5"
+                                                 RadiusX="0.55"
+                                                 RadiusY="0.75">
+                                <GradientStop Color="#34FFFFFF" Offset="0.0" />
+                                <GradientStop x:Name="SpotlightAccentStop" Color="#1238BDF8" Offset="0.45" />
+                                <GradientStop Color="#00FFFFFF" Offset="1.0" />
+                            </RadialGradientBrush>
+                        </Rectangle.Fill>
+                    </Rectangle>
+
+                    <!-- Layer C: Event Arrival Siri / Android Luminous Rim Sweep -->
+                    <Border x:Name="SiriRimWaveBorder"
+                            CornerRadius="{Binding ElementName=CapsuleBorder, Path=CornerRadius}"
+                            BorderThickness="1.8"
+                            IsHitTestVisible="False"
+                            Opacity="0.0">
+                        <Border.BorderBrush>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <LinearGradientBrush.RelativeTransform>
+                                    <RotateTransform x:Name="RimWaveRotate" Angle="0" CenterX="0.5" CenterY="0.5" />
+                                </LinearGradientBrush.RelativeTransform>
+                                <GradientStop Color="#FF38BDF8" Offset="0.0" />
+                                <GradientStop Color="#FFA855F7" Offset="0.35" />
+                                <GradientStop Color="#FF10B981" Offset="0.70" />
+                                <GradientStop Color="#FF60A5FA" Offset="1.0" />
+                            </LinearGradientBrush>
+                        </Border.BorderBrush>
+                    </Border>
+
+                    <!-- Layer D: Android Material You Interactive Touch Ripple Canvas -->
+                    <Canvas x:Name="TouchRippleCanvas" IsHitTestVisible="False" ClipToBounds="True">
+                        <Ellipse x:Name="TouchRippleEllipse"
+                                 Width="36"
+                                 Height="36"
+                                 Fill="#48FFFFFF"
+                                 Opacity="0"
+                                 RenderTransformOrigin="0.5,0.5">
+                            <Ellipse.RenderTransform>
+                                <ScaleTransform x:Name="TouchRippleScale" ScaleX="0.2" ScaleY="0.2" />
+                            </Ellipse.RenderTransform>
+                        </Ellipse>
+                    </Canvas>
+
+                    <!-- Layer E: Animated Inner Content Host -->
+                    <Grid x:Name="InnerContentStage"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"
+                          RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="ContentStageSlide" Y="0" />
+                        </Grid.RenderTransform>
+
+                        <!-- 1. COMPACT PILL (Idle / Live Music / Pomodoro) -->
+                        <Grid x:Name="CompactPillPanel"
+                              Margin="13,7"
+                              Height="22"
+                              MinWidth="136"
+                              Background="Transparent"
+                              Cursor="Hand"
+                              MouseLeftButtonDown="OnCompactPillMouseDown"
+                              MouseMove="OnCompactPillMouseMove"
+                              MouseLeftButtonUp="OnCompactPillMouseUp">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Left Vector Icon Pack / Album Art -->
+                            <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                <Viewbox x:Name="CompactIdleIconHost" Width="13" Height="13" VerticalAlignment="Center">
+                                    <Canvas Width="16" Height="16">
+                                        <Path x:Name="CompactIdleVectorPath"
+                                              Fill="#10B981"
+                                              Data="M8,3.5 A4.5,4.5 0 1 1 7.99,3.5 Z" />
+                                    </Canvas>
+                                </Viewbox>
+                                <Border x:Name="CompactArtClip"
+                                        Visibility="Collapsed"
+                                        Width="22"
+                                        Height="22"
+                                        CornerRadius="6.5"
+                                        Background="{DynamicResource AccentBrush}"
+                                        ClipToBounds="True"
+                                        RenderTransformOrigin="0.5,0.5">
+                                    <Border.RenderTransform>
+                                        <ScaleTransform x:Name="CompactArtScale" ScaleX="1" ScaleY="1" />
+                                    </Border.RenderTransform>
+                                    <Grid>
+                                        <TextBlock Text="♪" Foreground="{DynamicResource OnAccentTextBrush}" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Image x:Name="CompactAlbumArtImage" Stretch="UniformToFill" />
+                                    </Grid>
+                                </Border>
+                            </Grid>
+
+                            <!-- Center Label -->
+                            <TextBlock x:Name="CompactLabelText"
+                                       Grid.Column="1"
+                                       Text="InputGuard"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       MaxWidth="178"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+
+                            <!-- Mic Muted High-Visibility Indicator (Visible whenever system Microphone is muted) -->
+                            <Border x:Name="MicMutedPillBadge"
+                                    Grid.Column="2"
+                                    Visibility="Collapsed"
+                                    Background="{DynamicResource DangerSoftBgBrush}"
+                                    BorderBrush="{DynamicResource DangerSoftBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="5,1.5"
+                                    Margin="7,0,0,0"
+                                    VerticalAlignment="Center"
+                                    ToolTip="Microphone đang TẮT tiếng">
+                                <TextBlock Text="🎙️✕" Foreground="{DynamicResource DangerTextBrush}" FontSize="10.2" FontWeight="Bold" />
+                            </Border>
+
+                            <!-- Right 5-Bar Multi-Harmonic Equalizer -->
+                            <StackPanel x:Name="EqualizerHost"
+                                        Grid.Column="3"
+                                        Visibility="Collapsed"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Margin="9,0,0,0">
+                                <Rectangle x:Name="EqRect1" Width="2.6" Height="13" RadiusX="1.3" RadiusY="1.3" Fill="#38BDF8" Margin="0,0,2,0" RenderTransformOrigin="0.5,0.5">
+                                    <Rectangle.RenderTransform><ScaleTransform x:Name="EqBar1" ScaleY="0.35" /></Rectangle.RenderTransform>
+                                </Rectangle>
+                                <Rectangle x:Name="EqRect2" Width="2.6" Height="13" RadiusX="1.3" RadiusY="1.3" Fill="#60A5FA" Margin="0,0,2,0" RenderTransformOrigin="0.5,0.5">
+                                    <Rectangle.RenderTransform><ScaleTransform x:Name="EqBar2" ScaleY="0.80" /></Rectangle.RenderTransform>
+                                </Rectangle>
+                                <Rectangle x:Name="EqRect3" Width="2.6" Height="13" RadiusX="1.3" RadiusY="1.3" Fill="#38BDF8" Margin="0,0,2,0" RenderTransformOrigin="0.5,0.5">
+                                    <Rectangle.RenderTransform><ScaleTransform x:Name="EqBar3" ScaleY="0.95" /></Rectangle.RenderTransform>
+                                </Rectangle>
+                                <Rectangle x:Name="EqRect4" Width="2.6" Height="13" RadiusX="1.3" RadiusY="1.3" Fill="#10B981" Margin="0,0,2,0" RenderTransformOrigin="0.5,0.5">
+                                    <Rectangle.RenderTransform><ScaleTransform x:Name="EqBar4" ScaleY="0.60" /></Rectangle.RenderTransform>
+                                </Rectangle>
+                                <Rectangle x:Name="EqRect5" Width="2.6" Height="13" RadiusX="1.3" RadiusY="1.3" Fill="#60A5FA" RenderTransformOrigin="0.5,0.5">
+                                    <Rectangle.RenderTransform><ScaleTransform x:Name="EqBar5" ScaleY="0.40" /></Rectangle.RenderTransform>
+                                </Rectangle>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- 2. INTERACTIVE FLUID VOLUME / BRIGHTNESS HUD MORPH -->
+                        <Grid x:Name="HudGaugePanel"
+                              Visibility="Collapsed"
+                              Margin="15,9"
+                              Width="264"
+                              Height="28"
+                              Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock x:Name="HudIconText"
+                                       Grid.Column="0"
+                                       Text="🔊"
+                                       FontSize="15.5"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,10,0"
+                                       RenderTransformOrigin="0.5,0.5">
+                                <TextBlock.RenderTransform>
+                                    <ScaleTransform x:Name="HudIconScale" ScaleX="1" ScaleY="1" />
+                                </TextBlock.RenderTransform>
+                            </TextBlock>
+
+                            <!-- Scrubbable Fluid Track -->
+                            <Grid x:Name="HudTrackInteractiveArea"
+                                  Grid.Column="1"
+                                  Height="22"
+                                  Background="Transparent"
+                                  Cursor="Hand"
+                                  MouseLeftButtonDown="OnHudTrackScrubDown"
+                                  MouseMove="OnHudTrackScrubMove"
+                                  MouseLeftButtonUp="OnHudTrackScrubUp">
+                                <Border Height="7.5"
+                                        CornerRadius="3.75"
+                                        Background="{DynamicResource SliderTrackBgBrush}"
+                                        VerticalAlignment="Center"
+                                        ClipToBounds="True">
+                                    <Border x:Name="HudFillBar"
+                                            HorizontalAlignment="Left"
+                                            Width="90"
+                                            CornerRadius="3.75"
+                                            Background="{DynamicResource PrimaryButtonGradientBrush}" />
+                                </Border>
+                            </Grid>
+
+                            <TextBlock x:Name="HudValueText"
+                                       Grid.Column="2"
+                                       Text="60%"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       FontSize="12.5"
+                                       FontWeight="Bold"
+                                       Width="42"
+                                       TextAlignment="Right"
+                                       VerticalAlignment="Center"
+                                       Margin="8,0,0,0" />
+                        </Grid>
+
+                        <!-- 3. NOTIFICATION / TOAST MORPH -->
+                        <Grid x:Name="ToastBannerPanel"
+                              Visibility="Collapsed"
+                              Margin="14,10"
+                              MinWidth="224"
+                              Background="Transparent"
+                              Cursor="Hand"
+                              MouseLeftButtonUp="OnToastBannerClick">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Real App Icon Bitmap (with Emoji Fallback) -->
+                            <Border x:Name="ToastIconBadge"
+                                    Grid.Column="0"
+                                    Width="34"
+                                    Height="34"
+                                    CornerRadius="11"
+                                    Background="{DynamicResource AccentSoftBgBrush}"
+                                    BorderBrush="{DynamicResource AccentSoftBorderBrush}"
+                                    BorderThickness="1"
+                                    ClipToBounds="True"
+                                    VerticalAlignment="Center"
+                                    Margin="0,0,10,0"
+                                    RenderTransformOrigin="0.5,0.5">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="ToastBadgeScale" ScaleX="1" ScaleY="1" />
+                                </Border.RenderTransform>
+                                <Grid>
+                                    <TextBlock x:Name="ToastIconText"
+                                               Text="✨"
+                                               FontSize="15.5"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                    <Image x:Name="ToastAppIconImage"
+                                           Visibility="Collapsed"
+                                           Stretch="UniformToFill" />
+                                </Grid>
+                            </Border>
+
+                            <!-- Adaptive Marquee Viewports (Expand capsule first, scroll horizontally to end if still longer) -->
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <Grid x:Name="ToastTitleViewport"
+                                      ClipToBounds="True"
+                                      HorizontalAlignment="Left">
+                                    <TextBlock x:Name="ToastTitleText"
+                                               Text="InputGuard"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                               FontSize="13.2"
+                                               FontWeight="SemiBold"
+                                               TextWrapping="NoWrap"
+                                               HorizontalAlignment="Left">
+                                        <TextBlock.RenderTransform>
+                                            <TranslateTransform x:Name="ToastTitleScrollTranslate" X="0" />
+                                        </TextBlock.RenderTransform>
+                                    </TextBlock>
+                                </Grid>
+                                <Grid x:Name="ToastBodyViewport"
+                                      Visibility="Collapsed"
+                                      ClipToBounds="True"
+                                      HorizontalAlignment="Left"
+                                      Margin="0,2,0,0">
+                                    <TextBlock x:Name="ToastBodyText"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               FontSize="11.8"
+                                               TextWrapping="NoWrap"
+                                               HorizontalAlignment="Left">
+                                        <TextBlock.RenderTransform>
+                                            <TranslateTransform x:Name="ToastBodyScrollTranslate" X="0" />
+                                        </TextBlock.RenderTransform>
+                                    </TextBlock>
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- Optional Notification Image / Popup Preview Thumbnail -->
+                            <Border x:Name="ToastPreviewBorder"
+                                    Grid.Column="2"
+                                    Visibility="Collapsed"
+                                    Width="46"
+                                    Height="34"
+                                    CornerRadius="8"
+                                    BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                                    BorderThickness="1"
+                                    ClipToBounds="True"
+                                    VerticalAlignment="Center"
+                                    Margin="10,0,0,0">
+                                <Image x:Name="ToastPreviewImage"
+                                       Stretch="UniformToFill" />
+                            </Border>
+                        </Grid>
+
+                        <!-- 4. EXPANDED CONTROL CENTER -->
+                        <StackPanel x:Name="ExpandedDeckPanel"
+                                    Visibility="Collapsed"
+                                    Margin="15,13"
+                                    Width="396">
+                            <!-- Top Header -->
+                            <Grid Margin="0,0,0,9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="ExpandedHeaderStatus"
+                                           Text="⚡ Dynamic Island • Trung tâm điều khiển"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           FontSize="11.5"
+                                           VerticalAlignment="Center" />
+                                <TextBlock x:Name="BatteryHeaderBadge"
+                                           Grid.Column="1"
+                                           Text="🔌 100%"
+                                           Foreground="{DynamicResource AccentTextBrush}"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,10,0" />
+                                <Button Grid.Column="2"
+                                        Content="Thu gọn ▲"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="8,3"
+                                        FontSize="11"
+                                        Click="OnCollapseButtonClick" />
+                            </Grid>
+
+                            <!-- Media Player Card with Dynamic Album Accent Border -->
+                            <Border x:Name="MediaDeckCard"
+                                    Background="{DynamicResource SubtlePanelBgBrush}"
+                                    BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="15"
+                                    Padding="10"
+                                    Margin="0,0,0,9">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="46" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border x:Name="ExpandedArtFrame"
+                                            Grid.Column="0"
+                                            Width="46"
+                                            Height="46"
+                                            CornerRadius="11"
+                                            Background="{DynamicResource AccentSoftBgBrush}"
+                                            ClipToBounds="True"
+                                            RenderTransformOrigin="0.5,0.5">
+                                        <Border.RenderTransform>
+                                            <ScaleTransform x:Name="ExpandedArtScale" ScaleX="1" ScaleY="1" />
+                                        </Border.RenderTransform>
+                                        <Grid>
+                                            <TextBlock Text="🎵" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <Image x:Name="ExpandedAlbumArtImage" Stretch="UniformToFill" />
+                                        </Grid>
+                                    </Border>
+
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="ExpandedTrackTitle"
+                                                   Text="Chưa phát nhạc"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   FontSize="13.2"
+                                                   FontWeight="Bold"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="ExpandedTrackArtist"
+                                                   Text="Mở Spotify, YouTube, Edge/Chrome để điều khiển"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   FontSize="11.5"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="0,2,0,0" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                        <Button Content="⏮" Style="{StaticResource SecondaryButtonStyle}" Padding="8,5" FontSize="12" Margin="0,0,4,0" Click="OnMediaPrevClick" />
+                                        <Button x:Name="MediaPlayPauseBtn" Content="⏯" Style="{StaticResource PrimaryButtonStyle}" Padding="10,5" FontSize="12" Margin="0,0,4,0" Click="OnMediaPlayPauseClick" />
+                                        <Button Content="⏭" Style="{StaticResource SecondaryButtonStyle}" Padding="8,5" FontSize="12" Click="OnMediaNextClick" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- Volume & Brightness Sliders -->
+                            <Border Background="{DynamicResource SubtlePanelBgBrush}"
+                                    BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="14"
+                                    Padding="10,8"
+                                    Margin="0,0,0,9">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="32" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="38" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button x:Name="DeckMuteButton"
+                                                Grid.Column="0"
+                                                Content="🔊"
+                                                ToolTip="Tắt / Bật loa"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Padding="4,2"
+                                                FontSize="12"
+                                                Click="OnDeckMuteClick" />
+                                        <Slider x:Name="DeckVolumeSlider"
+                                                Grid.Column="1"
+                                                Minimum="0"
+                                                Maximum="100"
+                                                VerticalAlignment="Center"
+                                                Margin="7,0,5,0"
+                                                ValueChanged="OnDeckVolumeSliderChanged" />
+                                        <TextBlock x:Name="DeckVolumeLabel"
+                                                   Grid.Column="2"
+                                                   Text="50%"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   FontSize="11.8"
+                                                   FontWeight="SemiBold"
+                                                   TextAlignment="Right"
+                                                   VerticalAlignment="Center" />
+                                        <Button x:Name="DeckAudioOutButton"
+                                                Grid.Column="3"
+                                                Content="🎧 Loa"
+                                                ToolTip="Chuyển đổi nhanh Loa ngoài ↔ Tai nghe"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Padding="6,2.5"
+                                                FontSize="10.8"
+                                                Margin="6,0,0,0"
+                                                Click="OnDeckAudioOutClick" />
+                                        <Button x:Name="DeckMicMuteButton"
+                                                Grid.Column="4"
+                                                Content="🎙️ Bật"
+                                                ToolTip="Tắt / Bật Microphone toàn hệ thống"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Padding="6,2.5"
+                                                FontSize="10.8"
+                                                Margin="5,0,0,0"
+                                                Click="OnDeckMicMuteClick" />
+                                    </Grid>
+
+                                    <Grid x:Name="DeckBrightnessRow">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="32" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="42" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="☀️" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Slider x:Name="DeckBrightnessSlider"
+                                                Grid.Column="1"
+                                                Minimum="5"
+                                                Maximum="100"
+                                                VerticalAlignment="Center"
+                                                Margin="8,0,6,0"
+                                                ValueChanged="OnDeckBrightnessSliderChanged" />
+                                        <TextBlock x:Name="DeckBrightnessLabel"
+                                                   Grid.Column="2"
+                                                   Text="100%"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   TextAlignment="Right"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Quick Action Grid -->
+                            <UniformGrid Columns="5" Margin="0,0,0,6">
+                                <Button Content="⚡ Lệnh" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,4" Click="OnQuickPaletteClick" />
+                                <Button Content="📸 Chụp" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,4" Click="OnQuickScreenshotClick" />
+                                <Button Content="🔍 OCR" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,4" Click="OnQuickOcrClick" />
+                                <Button Content="🎨 Màu" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,4" Click="OnQuickColorClick" />
+                                <Button Content="📋 Clip" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,0,4" Click="OnQuickClipboardClick" />
+                                <Button Content="🛡️ Che" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,0" Click="OnQuickPrivacyClick" />
+                                <Button x:Name="QuickNightBtn" Content="🌙 Đêm" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,0" Click="OnQuickNightFilterClick" />
+                                <Button x:Name="QuickAwakeBtn" Content="☕ Tỉnh" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,0" Click="OnQuickAwakeClick" />
+                                <Button x:Name="QuickPomoBtn" Content="⏱️ Pomo" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,0" Click="OnQuickPomoClick" />
+                                <Button Content="🔒 Khóa" Style="{StaticResource PrimaryButtonStyle}" Padding="5,6" FontSize="11" Click="OnQuickLockClick" />
+                            </UniformGrid>
+
+                            <!-- Drop Zone Shelf -->
+                            <Border x:Name="DropShelfSection"
+                                    Background="{DynamicResource SubtlePanelBgBrush}"
+                                    BorderBrush="{DynamicResource AccentSoftBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="9,7"
+                                    Margin="0,2,0,4">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="DropShelfTitleText"
+                                                   Text="📥 Khay File tạm (Kéo file thả vào Đảo để giữ hoặc gửi sang Điện thoại)"
+                                                   Foreground="{DynamicResource AccentTextBrush}"
+                                                   FontSize="11.2"
+                                                   FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <Button x:Name="ClearShelfBtn"
+                                                Grid.Column="1"
+                                                Visibility="Collapsed"
+                                                Content="Xóa khay"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Padding="7,2"
+                                                FontSize="10.5"
+                                                Click="OnClearShelfClick" />
+                                    </Grid>
+                                    <ScrollViewer MaxHeight="84" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel x:Name="DropShelfItemsHost" />
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Recent Notification History Drawer -->
+                            <Border x:Name="RecentNotifSection"
+                                    Visibility="Collapsed"
+                                    Background="{DynamicResource SubtlePanelBgBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="9,6"
+                                    Margin="0,2,0,0">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="RecentNotifHeaderText"
+                                                   Text="🔔 Thông báo gần đây"
+                                                   Foreground="{DynamicResource AccentTextBrush}"
+                                                   FontSize="11.2"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                        <Button Grid.Column="1"
+                                                Content="Xóa TB"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Padding="7,2"
+                                                FontSize="10.2"
+                                                Click="OnClearRecentNotifsClick" />
+                                    </Grid>
+                                    <ScrollViewer MaxHeight="96" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel x:Name="RecentNotifListHost" />
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

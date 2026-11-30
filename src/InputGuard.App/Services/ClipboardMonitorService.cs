@@ -1,0 +1,283 @@
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
+using InputGuard.App.Interop;
+using InputGuard.Core.Productivity;
+using InputGuard.Core.Runtime;
+
+namespace InputGuard.App.Services;
+
+/// <summary>
+/// Passive Win32 clipboard listener (WM_CLIPBOARDUPDATE) with password-manager exclusion,
+/// self-write feedback suppression, and auto-paste into target windows.
+/// </summary>
+public sealed class ClipboardMonitorService : IDisposable
+{
+    private readonly LockCoordinator _coordinator;
+    private readonly ClipboardHistoryManager _historyManager;
+    private HwndSource? _hwndSource;
+    private bool _listenerAdded;
+
+    private uint _fmtExcludeMonitor;
+    private uint _fmtCanIncludeHistory;
+    private uint _fmtViewerIgnore;
+
+    private long _suppressSelfCaptureUntilTickMs;
+    private string? _lastSelfWrittenText;
+
+    public ClipboardMonitorService(LockCoordinator coordinator, ClipboardHistoryManager historyManager)
+    {
+        _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
+        _historyManager = historyManager ?? throw new ArgumentNullException(nameof(historyManager));
+    }
+
+    public void EnsureStarted()
+    {
+        if (_hwndSource is not null)
+        {
+            return;
+        }
+
+        _fmtExcludeMonitor = NativeMethods.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing");
+        _fmtCanIncludeHistory = NativeMethods.RegisterClipboardFormatW("CanIncludeInClipboardHistory");
+        _fmtViewerIgnore = NativeMethods.RegisterClipboardFormatW("ClipboardViewerIgnore");
+
+        var parameters = new HwndSourceParameters("InputGuardClipboardListener")
+        {
+            Width = 0,
+            Height = 0,
+            WindowStyle = 0
+        };
+
+        _hwndSource = new HwndSource(parameters);
+        _hwndSource.AddHook(WndProc);
+        _listenerAdded = NativeMethods.AddClipboardFormatListener(_hwndSource.Handle);
+    }
+
+    public async Task CopyTextToClipboardAsync(
+        string text,
+        bool recordInHistory = true,
+        string sourceTag = "InputGuard")
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _suppressSelfCaptureUntilTickMs, Environment.TickCount64 + 750);
+        _lastSelfWrittenText = text;
+
+        TrySetSystemClipboardText(text);
+
+        if (recordInHistory && _coordinator.CurrentConfig.Productivity.EnableClipboardHistory)
+        {
+            await _historyManager.RecordClipboardTextAsync(
+                text,
+                _coordinator.CurrentConfig.Productivity.MaxClipboardItems,
+                sourceTag);
+        }
+    }
+
+    public async Task PasteTextToWindowAsync(string text, nint targetHwnd)
+    {
+        if (string.IsNullOrEmpty(text) || _coordinator.IsLocked)
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _suppressSelfCaptureUntilTickMs, Environment.TickCount64 + 900);
+        _lastSelfWrittenText = text;
+
+        if (!TrySetSystemClipboardText(text))
+        {
+            return;
+        }
+
+        if (targetHwnd != 0 && NativeMethods.IsWindowVisible(targetHwnd))
+        {
+            WindowFocusHelper.ForceForegroundWindow(targetHwnd);
+            await Task.Delay(65);
+            WindowUtilityService.SendCtrlV();
+        }
+    }
+
+    public async Task PasteSnippetTemplateToWindowAsync(string rawSnippetTemplate, nint targetHwnd)
+    {
+        if (string.IsNullOrEmpty(rawSnippetTemplate) || _coordinator.IsLocked)
+        {
+            return;
+        }
+
+        string currentClip = TryGetCurrentClipboardText();
+        string expanded = SnippetTemplateExpander.Expand(rawSnippetTemplate, DateTimeOffset.Now, currentClip);
+        await PasteTextToWindowAsync(expanded, targetHwnd);
+    }
+
+    /// <summary>
+    /// Expands a matched snippet in-place at the current caret:
+    /// - Resolves dynamic variables ({{date}}, {{time}}, {{datetime}}, {{isodate}}, {{day}}, {{clip}}) in O(N) non-recursively.
+    /// - Single-line snippets (&lt;= 220 chars) use direct UTF-16 SendInput so the user's Clipboard (including images/files) is never touched.
+    /// - Multi-line or long snippets paste atomically via Ctrl+V (so Enter doesn't prematurely submit chat messages) and restore prior Clipboard text.
+    /// </summary>
+    public async Task ExpandSnippetAtCaretAsync(int backspaceCount, string snippetContent)
+    {
+        if (string.IsNullOrEmpty(snippetContent) || _coordinator.IsLocked)
+        {
+            return;
+        }
+
+        string previousText = TryGetCurrentClipboardText();
+        string expandedContent = SnippetTemplateExpander.Expand(snippetContent, DateTimeOffset.Now, previousText);
+        if (string.IsNullOrEmpty(expandedContent))
+        {
+            return;
+        }
+
+        WindowUtilityService.SendBackspaces(backspaceCount);
+
+        bool isSingleLineShort = expandedContent.Length <= 220
+            && !expandedContent.Contains('\n')
+            && !expandedContent.Contains('\r');
+
+        if (isSingleLineShort)
+        {
+            WindowUtilityService.SendUnicodeString(expandedContent);
+            return;
+        }
+
+        Interlocked.Exchange(ref _suppressSelfCaptureUntilTickMs, Environment.TickCount64 + 1400);
+        _lastSelfWrittenText = expandedContent;
+
+        if (!TrySetSystemClipboardText(expandedContent))
+        {
+            return;
+        }
+
+        await Task.Delay(25);
+        WindowUtilityService.SendCtrlV();
+
+        if (!string.IsNullOrEmpty(previousText) && !string.Equals(previousText, expandedContent, StringComparison.Ordinal))
+        {
+            await Task.Delay(180);
+            Interlocked.Exchange(ref _suppressSelfCaptureUntilTickMs, Environment.TickCount64 + 900);
+            _lastSelfWrittenText = previousText;
+            TrySetSystemClipboardText(previousText);
+        }
+    }
+
+    public static string TryGetCurrentClipboardText()
+    {
+        try
+        {
+            return System.Windows.Clipboard.ContainsText()
+                ? System.Windows.Clipboard.GetText()
+                : string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static bool TrySetSystemClipboardText(string text)
+    {
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                System.Windows.Clipboard.SetDataObject(text, copy: true);
+                return true;
+            }
+            catch (COMException)
+            {
+                Thread.Sleep(25);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg == NativeMethods.WM_CLIPBOARDUPDATE)
+        {
+            handled = true;
+            OnClipboardUpdated();
+        }
+
+        return 0;
+    }
+
+    private async void OnClipboardUpdated()
+    {
+        if (_coordinator.IsLocked || !_coordinator.CurrentConfig.Productivity.EnableClipboardHistory)
+        {
+            return;
+        }
+
+        // Honour password manager / sensitive clipboard exclusion markers
+        if ((_fmtExcludeMonitor != 0 && NativeMethods.IsClipboardFormatAvailable(_fmtExcludeMonitor))
+            || (_fmtViewerIgnore != 0 && NativeMethods.IsClipboardFormatAvailable(_fmtViewerIgnore)))
+        {
+            return;
+        }
+
+        if (_fmtCanIncludeHistory != 0 && NativeMethods.IsClipboardFormatAvailable(_fmtCanIncludeHistory))
+        {
+            try
+            {
+                var dataObj = System.Windows.Clipboard.GetDataObject();
+                if (dataObj?.GetData("CanIncludeInClipboardHistory") is System.IO.MemoryStream ms
+                    && ms.Length >= 4)
+                {
+                    Span<byte> buf = stackalloc byte[4];
+                    if (ms.Read(buf) == 4 && BitConverter.ToInt32(buf) == 0)
+                    {
+                        return;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore custom format stream errors
+            }
+        }
+
+        string text = TryGetCurrentClipboardText();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        long suppressUntil = Interlocked.Read(ref _suppressSelfCaptureUntilTickMs);
+        if (Environment.TickCount64 <= suppressUntil
+            && string.Equals(text, _lastSelfWrittenText, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        await _historyManager.RecordClipboardTextAsync(
+            text,
+            _coordinator.CurrentConfig.Productivity.MaxClipboardItems,
+            "Copy");
+    }
+
+    public void Dispose()
+    {
+        if (_hwndSource is not null)
+        {
+            if (_listenerAdded && _hwndSource.Handle != 0)
+            {
+                NativeMethods.RemoveClipboardFormatListener(_hwndSource.Handle);
+                _listenerAdded = false;
+            }
+
+            _hwndSource.RemoveHook(WndProc);
+            _hwndSource.Dispose();
+            _hwndSource = null;
+        }
+    }
+}

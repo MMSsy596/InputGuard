@@ -1,0 +1,126 @@
+<Window x:Class="InputGuard.App.UI.ScreenCaptureOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="InputGuard — Chụp vùng &amp; Hút màu"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="#01000000"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        Cursor="Cross"
+        PreviewKeyDown="OnWindowPreviewKeyDown"
+        MouseLeftButtonDown="OnCanvasMouseLeftDown"
+        MouseMove="OnCanvasMouseMove"
+        MouseLeftButtonUp="OnCanvasMouseLeftUp"
+        MouseRightButtonDown="OnCanvasMouseRightDown">
+
+    <Grid>
+        <!-- Frozen crisp full-screen snapshot -->
+        <Image x:Name="FrozenScreenImage"
+               Stretch="Fill"
+               SnapsToDevicePixels="True"
+               RenderOptions.BitmapScalingMode="NearestNeighbor" />
+
+        <!-- Subtle dim veil -->
+        <Rectangle x:Name="DimVeil" Fill="#44020617" IsHitTestVisible="False" />
+
+        <Canvas x:Name="OverlayCanvas" IsHitTestVisible="False">
+            <!-- Top instruction pill -->
+            <Border x:Name="TopHintBanner"
+                    Canvas.Left="24"
+                    Canvas.Top="20"
+                    CornerRadius="16"
+                    Background="#DD0F172A"
+                    BorderBrush="#6638BDF8"
+                    BorderThickness="1.2"
+                    Padding="16,9">
+                <TextBlock x:Name="TopHintText"
+                           Foreground="#F8FAFC"
+                           FontSize="13.5"
+                           FontWeight="SemiBold"
+                           Text="Kéo chuột khoanh vùng chữ cần đọc OCR • Nhấn Esc hoặc Chuột phải để hủy" />
+            </Border>
+
+            <!-- OCR Selection Rectangle -->
+            <Border x:Name="SelectionBox"
+                    Visibility="Collapsed"
+                    BorderBrush="#38BDF8"
+                    BorderThickness="2"
+                    Background="#1838BDF8"
+                    CornerRadius="4" />
+
+            <Border x:Name="SelectionSizeBadge"
+                    Visibility="Collapsed"
+                    Background="#E60F172A"
+                    BorderBrush="#66FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="8,3">
+                <TextBlock x:Name="SelectionSizeText"
+                           Foreground="#38BDF8"
+                           FontSize="11.5"
+                           FontWeight="SemiBold" />
+            </Border>
+
+            <!-- Live Color Picker Loupe Card -->
+            <Border x:Name="LoupeCard"
+                    Visibility="Collapsed"
+                    Width="198"
+                    Background="#EA0F172A"
+                    BorderBrush="#88FFFFFF"
+                    BorderThickness="1.3"
+                    CornerRadius="16"
+                    Padding="10">
+                <StackPanel>
+                    <Border Width="117"
+                            Height="117"
+                            CornerRadius="10"
+                            BorderBrush="#66FFFFFF"
+                            BorderThickness="1"
+                            ClipToBounds="True"
+                            HorizontalAlignment="Center"
+                            Margin="0,0,0,8">
+                        <Grid>
+                            <UniformGrid x:Name="LoupePixelGrid" Rows="9" Columns="9" />
+                            <!-- Center pixel reticle -->
+                            <Border Width="15"
+                                    Height="15"
+                                    BorderBrush="#FFFFFF"
+                                    BorderThickness="1.8"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="32" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border x:Name="ColorSwatchBox"
+                                Grid.Column="0"
+                                Height="32"
+                                CornerRadius="8"
+                                BorderBrush="#AAFFFFFF"
+                                BorderThickness="1" />
+
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="HexValueText"
+                                       Text="#FFFFFF"
+                                       Foreground="#F8FAFC"
+                                       FontSize="14"
+                                       FontWeight="Bold" />
+                            <TextBlock x:Name="RgbValueText"
+                                       Text="rgb(255, 255, 255)"
+                                       Foreground="#94A3B8"
+                                       FontSize="11.5" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Canvas>
+    </Grid>
+</Window>

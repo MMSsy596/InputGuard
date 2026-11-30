@@ -1,0 +1,173 @@
+<Window x:Class="InputGuard.App.UI.CommandPaletteWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="InputGuard — Thanh lệnh nhanh"
+        Width="590"
+        SizeToContent="Height"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        RenderOptions.BitmapScalingMode="HighQuality"
+        Deactivated="OnWindowDeactivated"
+        PreviewKeyDown="OnWindowPreviewKeyDown">
+
+    <Border x:Name="RootCard"
+            Background="{DynamicResource OverlaySurfaceGradientBrush}"
+            BorderBrush="{DynamicResource OverlayBorderGradientBrush}"
+            CornerRadius="24"
+            BorderThickness="1.35"
+            Padding="16"
+            RenderTransformOrigin="0.5,0.2">
+        <Border.RenderTransform>
+            <ScaleTransform x:Name="PaletteScale" ScaleX="1" ScaleY="1" />
+        </Border.RenderTransform>
+
+        <StackPanel>
+            <!-- Search / Math Input Bar -->
+            <Border Background="{DynamicResource BgInputBrush}"
+                    BorderBrush="{DynamicResource AccentSoftBorderBrush}"
+                    BorderThickness="1.2"
+                    CornerRadius="14"
+                    Padding="12,10"
+                    Margin="0,0,0,10">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Text="⚡"
+                               FontSize="17"
+                               VerticalAlignment="Center"
+                               Margin="0,0,10,0" />
+
+                    <Grid Grid.Column="1">
+                        <TextBlock x:Name="QueryPlaceholder"
+                                   Text="Gõ lệnh, hẹn giờ (5m pha trà), phép tính (350k * 4, 15% of 2.4tr, 2048mb to gb)..."
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   FontSize="13.5"
+                                   IsHitTestVisible="False"
+                                   VerticalAlignment="Center" />
+                        <TextBox x:Name="QueryBox"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                 CaretBrush="{DynamicResource AccentTextBrush}"
+                                 FontSize="15"
+                                 VerticalAlignment="Center"
+                                 TextChanged="OnQueryTextChanged" />
+                    </Grid>
+
+                    <TextBlock Grid.Column="2"
+                               Text="Esc đóng"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               FontSize="11.5"
+                               VerticalAlignment="Center"
+                               Margin="8,0,0,0" />
+                </Grid>
+            </Border>
+
+            <!-- Instant Calculator Result Banner -->
+            <Border x:Name="MathResultBanner"
+                    Visibility="Collapsed"
+                    Background="{DynamicResource SuccessSoftBgBrush}"
+                    BorderBrush="{DynamicResource SuccessSoftBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14,10"
+                    Margin="0,0,0,10"
+                    Cursor="Hand"
+                    MouseLeftButtonDown="OnMathResultClick">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock x:Name="MathDecimalText"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   FontSize="20"
+                                   FontWeight="Bold" />
+                        <TextBlock x:Name="MathHexSubText"
+                                   Foreground="{DynamicResource SuccessTextBrush}"
+                                   FontSize="12"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1"
+                               Text="⏎ Enter chép kết quả"
+                               Foreground="{DynamicResource SuccessTextBrush}"
+                               FontSize="12"
+                               VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <!-- Inline Phone Web Remote QR Drawer -->
+            <Border x:Name="InlineQrDrawer"
+                    Visibility="Collapsed"
+                    Background="{DynamicResource SubtlePanelBgBrush}"
+                    BorderBrush="{DynamicResource AccentSoftBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="14"
+                    Padding="14"
+                    Margin="0,0,0,10">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="138" />
+                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0"
+                            Width="138"
+                            Height="138"
+                            CornerRadius="12"
+                            Background="White"
+                            Padding="4">
+                        <Image x:Name="InlineQrImage" Stretch="Uniform" />
+                    </Border>
+
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock Text="📱 Quét mã QR trên Điện thoại (cùng Wi-Fi)"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   FontSize="14.2"
+                                   FontWeight="Bold" />
+                        <TextBlock x:Name="InlineQrUrlText"
+                                   Foreground="{DynamicResource AccentTextBrush}"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Margin="0,5,0,8" />
+                        <TextBlock Text="Điều khiển Touchpad, gõ Tiếng Việt, mở/khóa InputGuard, chỉnh âm lượng &amp; tắt màn hình ngay trên trình duyệt điện thoại."
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Chép link"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,5"
+                                    FontSize="12"
+                                    Margin="0,0,8,0"
+                                    Click="OnCopyQrUrlClick" />
+                            <Button Content="Đổi mã ghép nối mới"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,5"
+                                    FontSize="12"
+                                    Click="OnRefreshQrSecretClick" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Command List -->
+            <ScrollViewer MaxHeight="330" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="CommandsListHost" />
+            </ScrollViewer>
+        </StackPanel>
+    </Border>
+</Window>

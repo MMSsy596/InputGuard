@@ -1,0 +1,11 @@
+bin/
+obj/
+publish/
+publish_*/
+.vs/
+*.user
+*.suo
+*.code-workspace
+scratch_*
+rewrite_*
+fix_test.*
