@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using InputGuard.App.UI;
+using InputGuard.Core.Configuration;
 using InputGuard.Core.Productivity;
 
 namespace InputGuard.App.Interop;
@@ -41,7 +43,28 @@ internal static class LiquidGlassHelper
     }
 
     private static int ToColorRef(RgbTriplet c) => c.R | (c.G << 8) | (c.B << 16);
-    public static void EnableClearLiquidGlass(Window window)
+    public static void EnableClearLiquidGlass(Window window) =>
+        EnableThemeAdaptiveLiquidGlass(window, ThemeManager.CurrentTheme, ThemeManager.CurrentAppearance);
+
+    public static void EnableThemeAdaptiveLiquidGlass(Window window, ThemePaletteDefinition theme, AppearanceConfig appearance)
+    {
+        _ = theme;
+        _ = appearance;
+        nint hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0)
+        {
+            return;
+        }
+
+        // ACCENT_ENABLE_BLURBEHIND (3) strictly respects SetWindowRgn rounded-corner clipping
+        // on Windows 10/11 layered windows without painting an unclipped Acrylic rectangle outside bounds.
+        if (!TryApplyAccentPolicy(hwnd, NativeMethods.ACCENT_ENABLE_BLURBEHIND, gradientColor: 0x00000000, accentFlags: 0))
+        {
+            TryApplyAccentPolicy(hwnd, NativeMethods.ACCENT_ENABLE_ACRYLICBLURBEHIND, gradientColor: 0x06FFFFFF, accentFlags: 2);
+        }
+    }
+
+    public static void DisableGlassAndClearRegion(Window window)
     {
         nint hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == 0)
@@ -49,11 +72,36 @@ internal static class LiquidGlassHelper
             return;
         }
 
-        // ACCENT_ENABLE_BLURBEHIND (3) with zero dark tint produces crystal-clear transparent glass
-        // on Windows 10/11 without Acrylic's dark/gray luminosity layer.
-        if (!TryApplyAccentPolicy(hwnd, NativeMethods.ACCENT_ENABLE_BLURBEHIND, gradientColor: 0x00000000, accentFlags: 0))
+        _ = TryApplyAccentPolicy(hwnd, NativeMethods.ACCENT_DISABLED, gradientColor: 0, accentFlags: 0);
+        _ = NativeMethods.SetWindowRgn(hwnd, 0, bRedraw: true);
+    }
+
+    public static void ApplyElementRoundedRegion(Window window, FrameworkElement element, double cornerRadiusDip)
+    {
+        nint hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0 || !window.IsVisible || element.ActualWidth <= 1 || element.ActualHeight <= 1)
         {
-            TryApplyAccentPolicy(hwnd, NativeMethods.ACCENT_ENABLE_ACRYLICBLURBEHIND, gradientColor: 0x06FFFFFF, accentFlags: 2);
+            return;
+        }
+
+        try
+        {
+            System.Windows.Point topLeftDip = element.TransformToAncestor(window).Transform(new System.Windows.Point(0, 0));
+            DpiScale dpi = VisualTreeHelper.GetDpi(window);
+
+            int leftPx = Math.Max(0, (int)Math.Floor(topLeftDip.X * dpi.DpiScaleX));
+            int topPx = Math.Max(0, (int)Math.Floor(topLeftDip.Y * dpi.DpiScaleY));
+            int rightPx = leftPx + Math.Max(2, (int)Math.Ceiling(element.ActualWidth * dpi.DpiScaleX)) + 1;
+            int bottomPx = topPx + Math.Max(2, (int)Math.Ceiling(element.ActualHeight * dpi.DpiScaleY)) + 1;
+            int cornerDiameterX = Math.Max(2, (int)Math.Round(cornerRadiusDip * 2.0 * dpi.DpiScaleX));
+            int cornerDiameterY = Math.Max(2, (int)Math.Round(cornerRadiusDip * 2.0 * dpi.DpiScaleY));
+
+            nint hRgn = NativeMethods.CreateRoundRectRgn(leftPx, topPx, rightPx, bottomPx, cornerDiameterX, cornerDiameterY);
+            ApplyRegionOwnership(hwnd, hRgn);
+        }
+        catch
+        {
+            // Ignore transient layout transform states while opening/closing
         }
     }
 

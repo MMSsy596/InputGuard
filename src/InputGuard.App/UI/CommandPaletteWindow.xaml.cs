@@ -78,6 +78,7 @@ public partial class CommandPaletteWindow : Window
         }
 
         UpdateLayout();
+        PositionAtUpperCenter();
         ApplyGlass();
         WindowMotionHelper.PlayEntranceBloom(this, PaletteScale, fromScale: 0.945, durationMs: 165);
         Activate();
@@ -408,9 +409,7 @@ public partial class CommandPaletteWindow : Window
 
     private void PositionAtUpperCenter()
     {
-        Rect work = SystemParameters.WorkArea;
-        Left = work.Left + (work.Width - Width) / 2.0;
-        Top = work.Top + Math.Max(48, work.Height * 0.16);
+        WindowMotionHelper.PositionOnActiveMonitor(this, verticalRatio: 0.16, minTopOffsetDip: 48.0);
     }
 
     private void ApplyGlass()

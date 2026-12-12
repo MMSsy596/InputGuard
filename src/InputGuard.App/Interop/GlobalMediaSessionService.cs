@@ -6,6 +6,13 @@ using InputGuard.Core.Productivity;
 
 namespace InputGuard.App.Interop;
 
+public readonly record struct MediaTimelineSnapshot(
+    TimeSpan StartTime,
+    TimeSpan EndTime,
+    TimeSpan Position,
+    DateTimeOffset LastUpdatedUtc,
+    bool IsSupported);
+
 /// <summary>
 /// Event-driven WinRT COM client for Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.
 /// Uses an agile unmanaged COM event sink (0% idle CPU, zero polling) and decodes album art thumbnails
@@ -25,6 +32,7 @@ public sealed class GlobalMediaSessionService : IDisposable
     private static readonly Guid IidSession = new("7148C835-9B14-5AE2-AB85-DC9B1C14E1A8");
     private static readonly Guid IidMediaProperties = new("68856CF6-ADB4-54B2-AC16-05837907ACB6");
     private static readonly Guid IidPlaybackInfo = new("94B4B6CF-E8BA-51AD-87A7-C10ADE106127");
+    private static readonly Guid IidTimelineProperties = new("EDE34136-6F25-588D-8ECF-EA5B6735AAA5");
     private static readonly Guid IidStreamRef = new("33EE3134-1DD6-4E3A-8067-D1C162E8642B");
 
     // Parameterized TypedEventHandler IIDs for GSMTC
@@ -47,6 +55,12 @@ public sealed class GlobalMediaSessionService : IDisposable
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetInt32OutDelegate(nint thisPtr, out int value);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetInt64OutDelegate(nint thisPtr, out long value);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int SeekPositionDelegate(nint thisPtr, long requestedPlaybackPositionTicks, out nint asyncOp);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int AddEventHandlerDelegate(nint thisPtr, nint handlerPtr, out long token);
@@ -156,6 +170,115 @@ public sealed class GlobalMediaSessionService : IDisposable
     public Task SkipNextAsync() => InvokeSessionTransportCommandAsync(slotIndex: 16);
 
     public Task SkipPreviousAsync() => InvokeSessionTransportCommandAsync(slotIndex: 17);
+
+    public MediaTimelineSnapshot ReadCurrentTimeline()
+    {
+        nint sessionPtr = AcquireCurrentSessionInterface();
+        if (sessionPtr == 0)
+        {
+            return default;
+        }
+
+        nint tlUnk = 0;
+        nint tlIface = 0;
+        try
+        {
+            // slot 8: GetTimelineProperties()
+            var getTl = GetVTable<GetPointerOutDelegate>(sessionPtr, 8);
+            if (getTl(sessionPtr, out tlUnk) != 0 || tlUnk == 0)
+            {
+                return default;
+            }
+
+            var qi = GetVTable<QueryInterfaceDelegate>(tlUnk, 0);
+            Guid tlIid = IidTimelineProperties;
+            if (qi(tlUnk, ref tlIid, out tlIface) != 0 || tlIface == 0)
+            {
+                return default;
+            }
+
+            GetVTable<GetInt64OutDelegate>(tlIface, 6)(tlIface, out long startTicks);
+            GetVTable<GetInt64OutDelegate>(tlIface, 7)(tlIface, out long endTicks);
+            GetVTable<GetInt64OutDelegate>(tlIface, 10)(tlIface, out long posTicks);
+            GetVTable<GetInt64OutDelegate>(tlIface, 11)(tlIface, out long updatedFileTime);
+
+            TimeSpan start = TimeSpan.FromTicks(Math.Max(0L, startTicks));
+            TimeSpan end = TimeSpan.FromTicks(Math.Max(0L, endTicks));
+            TimeSpan pos = TimeSpan.FromTicks(Math.Clamp(posTicks, 0L, Math.Max(0L, endTicks)));
+            DateTimeOffset updatedUtc = updatedFileTime > 0
+                ? DateTimeOffset.FromFileTime(updatedFileTime).ToUniversalTime()
+                : DateTimeOffset.UtcNow;
+
+            bool supported = end > start && end.TotalSeconds >= 1.0;
+            return new MediaTimelineSnapshot(start, end, pos, updatedUtc, supported);
+        }
+        catch
+        {
+            return default;
+        }
+        finally
+        {
+            ReleaseComPtr(tlIface);
+            ReleaseComPtr(tlUnk);
+            ReleaseComPtr(sessionPtr);
+        }
+    }
+
+    public async Task SeekToPositionAsync(TimeSpan position)
+    {
+        nint sessionPtr = AcquireCurrentSessionInterface();
+        if (sessionPtr == 0)
+        {
+            return;
+        }
+
+        nint asyncOp = 0;
+        try
+        {
+            long ticks = Math.Max(0L, position.Ticks);
+            // slot 24: TryChangePlaybackPositionAsync(Int64 requestedPlaybackPositionTicks)
+            var seek = GetVTable<SeekPositionDelegate>(sessionPtr, 24);
+            if (seek(sessionPtr, ticks, out asyncOp) == 0 && asyncOp != 0)
+            {
+                await AwaitWinRtVoidOrBoolAsync(asyncOp);
+            }
+        }
+        catch
+        {
+            // Ignore transient seek errors
+        }
+        finally
+        {
+            ReleaseComPtr(asyncOp);
+            ReleaseComPtr(sessionPtr);
+        }
+
+        ScheduleCoalescedRefresh(80);
+    }
+
+    public Task SeekByOffsetAsync(TimeSpan delta)
+    {
+        MediaTimelineSnapshot tl = ReadCurrentTimeline();
+        if (!tl.IsSupported)
+        {
+            return Task.CompletedTask;
+        }
+
+        TimeSpan effectivePos = tl.Position;
+        if (_currentSnapshot.IsPlaying)
+        {
+            TimeSpan elapsedSinceUpdate = DateTimeOffset.UtcNow - tl.LastUpdatedUtc;
+            if (elapsedSinceUpdate > TimeSpan.Zero && elapsedSinceUpdate < TimeSpan.FromHours(4))
+            {
+                effectivePos += elapsedSinceUpdate;
+            }
+        }
+
+        TimeSpan target = effectivePos + delta;
+        if (target < tl.StartTime) target = tl.StartTime;
+        if (target > tl.EndTime) target = tl.EndTime;
+        return SeekToPositionAsync(target);
+    }
 
     private async Task InvokeSessionTransportCommandAsync(int slotIndex)
     {

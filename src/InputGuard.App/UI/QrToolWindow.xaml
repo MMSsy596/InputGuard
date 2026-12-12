@@ -1,0 +1,245 @@
+<Window x:Class="InputGuard.App.UI.QrToolWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="InputGuard — Quét &amp; Tạo mã QR"
+        Width="448"
+        SizeToContent="Height"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        RenderOptions.BitmapScalingMode="Linear"
+        Deactivated="OnWindowDeactivated"
+        PreviewKeyDown="OnWindowPreviewKeyDown">
+
+    <Border x:Name="RootCard"
+            Background="{DynamicResource OverlaySurfaceGradientBrush}"
+            BorderBrush="{DynamicResource OverlayBorderGradientBrush}"
+            CornerRadius="24"
+            BorderThickness="1.35"
+            Padding="16"
+            RenderTransformOrigin="0.5,0.2">
+        <Border.RenderTransform>
+            <ScaleTransform x:Name="PopupScale" ScaleX="1" ScaleY="1" />
+        </Border.RenderTransform>
+
+        <StackPanel>
+            <!-- Top Header: Tab Switcher + Scan Screen Button + Close -->
+            <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0"
+                        HorizontalAlignment="Left"
+                        Background="{DynamicResource SubtlePanelBgBrush}"
+                        BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="3">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="TabScanBtn"
+                                Content="📷 Quét QR"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Padding="10,4.5"
+                                FontSize="11.6"
+                                Margin="0,0,3,0"
+                                Click="OnTabScanClick" />
+                        <Button x:Name="TabGenerateBtn"
+                                Content="📲 Tạo QR"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Padding="10,4.5"
+                                FontSize="11.6"
+                                Click="OnTabGenerateClick" />
+                    </StackPanel>
+                </Border>
+
+                <Button Grid.Column="1"
+                        Content="📷 Quét màn hình"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Padding="10,5"
+                        FontSize="11.4"
+                        Margin="6,0,6,0"
+                        ToolTip="Kéo chọn vùng hoặc bấm chọn cửa sổ/tab chứa mã QR"
+                        Click="OnTriggerScanClick" />
+
+                <Button Grid.Column="2"
+                        Content="✕"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Width="28"
+                        Height="28"
+                        Padding="0"
+                        FontSize="11.5"
+                        ToolTip="Đóng (Esc)"
+                        Click="OnCloseClick" />
+            </Grid>
+
+            <!-- TAB 1: SCAN RESULTS -->
+            <StackPanel x:Name="ScanResultsPage">
+                <Border x:Name="ScanEmptyCard"
+                        Background="{DynamicResource PopupCardBgBrush}"
+                        BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="16"
+                        Padding="18"
+                        Visibility="Visible">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock x:Name="ScanEmptyIconText"
+                                   Text="📷"
+                                   FontSize="30"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,8" />
+                        <TextBlock x:Name="ScanEmptyTitleText"
+                                   Text="Chưa có mã QR được quét"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   FontSize="13.8"
+                                   FontWeight="Bold"
+                                   HorizontalAlignment="Center"
+                                   TextAlignment="Center" />
+                        <TextBlock x:Name="ScanEmptySubText"
+                                   Text="Bấm &quot;Quét màn hình&quot;, sau đó kéo chọn vùng hoặc click vào cửa sổ/tab chứa mã QR."
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   FontSize="11.8"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   Margin="0,5,0,12" />
+                        <Button Content="📷 Bắt đầu quét ngay"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Padding="14,7"
+                                FontSize="12"
+                                HorizontalAlignment="Center"
+                                Click="OnTriggerScanClick" />
+                    </StackPanel>
+                </Border>
+
+                <ScrollViewer x:Name="ScanResultsScroll"
+                              MaxHeight="340"
+                              VerticalScrollBarVisibility="Auto"
+                              Visibility="Collapsed">
+                    <StackPanel x:Name="ScanResultsHost" />
+                </ScrollViewer>
+            </StackPanel>
+
+            <!-- TAB 2: QR GENERATOR -->
+            <StackPanel x:Name="GeneratorPage" Visibility="Collapsed">
+                <Border Background="{DynamicResource PopupCardBgBrush}"
+                        BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="16"
+                        Padding="12"
+                        Margin="0,0,0,10">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="QrByteCountText"
+                                       Grid.Column="0"
+                                       Text="0 / 666 bytes"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                            <Button Grid.Column="1"
+                                    Content="📋 Dán"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="8,3"
+                                    FontSize="10.8"
+                                    Margin="0,0,4,0"
+                                    Click="OnPasteInputClick" />
+                            <Button Grid.Column="2"
+                                    Content="✕ Xóa"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="8,3"
+                                    FontSize="10.8"
+                                    Click="OnClearInputClick" />
+                        </Grid>
+
+                        <Border Background="{DynamicResource BgInputBrush}"
+                                BorderBrush="{DynamicResource AccentSoftBorderBrush}"
+                                BorderThickness="1.1"
+                                CornerRadius="12"
+                                Padding="8,6">
+                            <TextBox x:Name="QrGeneratorInputBox"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Foreground="{DynamicResource TextPrimaryBrush}"
+                                     CaretBrush="{DynamicResource AccentBrush}"
+                                     FontSize="12.8"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     MinHeight="62"
+                                     MaxHeight="116"
+                                     VerticalScrollBarVisibility="Auto"
+                                     TextChanged="OnGeneratorInputChanged" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- QR Preview + Export -->
+                <Border Background="{DynamicResource PopupCardBgBrush}"
+                        BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="16"
+                        Padding="14">
+                    <StackPanel HorizontalAlignment="Center">
+                        <Border x:Name="QrPreviewWhiteCard"
+                                Background="White"
+                                CornerRadius="16"
+                                Padding="10"
+                                HorizontalAlignment="Center"
+                                Visibility="Collapsed"
+                                Margin="0,0,0,10">
+                            <Image x:Name="QrPreviewImage"
+                                   Width="196"
+                                   Height="196"
+                                   RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                        </Border>
+
+                        <TextBlock x:Name="QrGeneratorPlaceholderText"
+                                   Text="Nhập văn bản hoặc đường dẫn ở trên để tạo mã QR tự động."
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   Margin="8,16,8,14" />
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <Button x:Name="CopyQrImageBtn"
+                                    Content="📋 Copy ảnh QR"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    Padding="12,7"
+                                    FontSize="11.8"
+                                    Margin="0,0,8,0"
+                                    IsEnabled="False"
+                                    Click="OnCopyQrImageClick" />
+                            <Button x:Name="SaveQrPngBtn"
+                                    Content="💾 Lưu PNG"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="12,7"
+                                    FontSize="11.8"
+                                    IsEnabled="False"
+                                    Click="OnSaveQrPngClick" />
+                        </StackPanel>
+
+                        <TextBlock x:Name="QrGeneratorStatusText"
+                                   Visibility="Collapsed"
+                                   Foreground="{DynamicResource AccentTextBrush}"
+                                   FontSize="11.2"
+                                   FontWeight="SemiBold"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,8,0,0" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

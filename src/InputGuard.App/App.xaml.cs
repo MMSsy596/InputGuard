@@ -654,9 +654,11 @@ public partial class App : System.Windows.Application
                     // then let Dynamic Island auto-hide completely so nothing hangs on screen.
                     if (previousPhase == LockPhase.Unlocked && !initialLaunch)
                     {
-                        if (_coordinator.CurrentConfig.Productivity.Island.EnableDynamicIsland && _productivityHub is not null)
+                        if (_coordinator.CurrentConfig.Productivity.Island.EnableDynamicIsland
+                            && _productivityHub is not null
+                            && _productivityHub.TryShowBriefToastOnAllIslands("Đã khóa thao tác", null, "🔒", 1800, recordInFeed: false))
                         {
-                            _productivityHub.IslandWindow.ShowBriefToast("Đã khóa thao tác", null, "🔒", 1800, recordInFeed: false);
+                            // Displayed on all enabled Dynamic Island monitors
                         }
                         else if (briefOnly)
                         {

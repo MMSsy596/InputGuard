@@ -1,7 +1,9 @@
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Windows.Automation;
 using InputGuard.Core.Productivity;
 
 namespace InputGuard.App.Interop;
@@ -162,7 +164,7 @@ public sealed class CustomAppPopupInterceptor : IDisposable
             }
 
             _lastRichPopupAtByApp[appName] = now;
-            _ = CaptureAndReadCustomPopupAsync(hwnd, appName, exePath);
+            _ = CapturePopupWithFollowUpAsync(hwnd, appName, exePath);
         }
         catch
         {
@@ -170,12 +172,27 @@ public sealed class CustomAppPopupInterceptor : IDisposable
         }
     }
 
-    private async Task CaptureAndReadCustomPopupAsync(nint hwnd, string appName, string? exePath)
+    private async Task CapturePopupWithFollowUpAsync(nint hwnd, string appName, string? exePath)
+    {
+        await CaptureAndReadCustomPopupAsync(hwnd, appName, exePath, initialDelayMs: 210).ConfigureAwait(false);
+
+        // If the app reuses the same popup window for a rapid second message, check once more ~750ms later;
+        // NotificationFeedBuffer automatically deduplicates unchanged text.
+        await Task.Delay(750).ConfigureAwait(false);
+        if (!_isDisposed && NativeMethods.IsWindowVisible(hwnd))
+        {
+            await CaptureAndReadCustomPopupAsync(hwnd, appName, exePath, initialDelayMs: 0).ConfigureAwait(false);
+        }
+    }
+
+    private async Task CaptureAndReadCustomPopupAsync(nint hwnd, string appName, string? exePath, int initialDelayMs)
     {
         try
         {
-            // Allow 210ms for Electron / Qt popup fade-in animation to paint its text
-            await Task.Delay(210).ConfigureAwait(false);
+            if (initialDelayMs > 0)
+            {
+                await Task.Delay(initialDelayMs).ConfigureAwait(false);
+            }
 
             if (!NativeMethods.IsWindowVisible(hwnd) || !NativeMethods.GetWindowRect(hwnd, out var rect))
             {
@@ -193,6 +210,14 @@ public sealed class CustomAppPopupInterceptor : IDisposable
             string detail = $"Vừa nhận thông báo từ {appName}";
             string? previewKey = null;
 
+            IReadOnlyList<string> uiaLines = TryExtractPopupTextViaUiAutomation(hwnd, appName);
+            bool extractedCleanText = uiaLines.Count > 0;
+            if (extractedCleanText)
+            {
+                headline = uiaLines[0];
+                detail = uiaLines.Count > 1 ? string.Join(" • ", uiaLines.Skip(1).Take(4)) : string.Empty;
+            }
+
             using (var popupBmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
             {
                 using (var g = Graphics.FromImage(popupBmp))
@@ -202,23 +227,24 @@ public sealed class CustomAppPopupInterceptor : IDisposable
 
                 previewKey = AppIconResolver.StoreInMemoryPreview(popupBmp);
 
-                OcrRecognitionOutcome ocr = await _ocrService.RecognizeBitmapAsync(popupBmp, "auto").ConfigureAwait(false);
-                if (ocr.Success && !string.IsNullOrWhiteSpace(ocr.Text))
+                if (!extractedCleanText)
                 {
-                    string[] lines = ocr.Text
-                        .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                        .Where(l => l.Length >= 2 && !string.Equals(l, appName, StringComparison.OrdinalIgnoreCase))
-                        .ToArray();
-
-                    if (lines.Length >= 2)
+                    using Bitmap ocrTarget = CropAndUpscaleForPopupOcr(popupBmp);
+                    string langTag = ResolvePreferredPopupOcrLanguage();
+                    OcrRecognitionOutcome ocr = await _ocrService.RecognizeBitmapAsync(ocrTarget, langTag).ConfigureAwait(false);
+                    if (ocr.Success && !string.IsNullOrWhiteSpace(ocr.Text))
                     {
-                        headline = lines[0];
-                        detail = string.Join(" • ", lines.Skip(1).Take(4));
-                    }
-                    else if (lines.Length == 1)
-                    {
-                        headline = lines[0];
-                        detail = string.Empty;
+                        IReadOnlyList<string> lines = WpnToastPayloadParser.CleanCustomPopupOcrLines(ocr.Text, appName);
+                        if (lines.Count >= 2)
+                        {
+                            headline = lines[0];
+                            detail = string.Join(" • ", lines.Skip(1).Take(4));
+                        }
+                        else if (lines.Count == 1)
+                        {
+                            headline = lines[0];
+                            detail = string.Empty;
+                        }
                     }
                 }
             }
@@ -239,6 +265,158 @@ public sealed class CustomAppPopupInterceptor : IDisposable
         catch
         {
             // Best-effort capture
+        }
+    }
+
+    private string ResolvePreferredPopupOcrLanguage()
+    {
+        try
+        {
+            var addons = _ocrService.Addons.GetInstalledAddonLanguages();
+            foreach (var info in addons)
+            {
+                if (string.Equals(info.LanguageTag, "tess:vie", StringComparison.OrdinalIgnoreCase))
+                {
+                    return "tess:vie";
+                }
+            }
+
+            var winLangs = _ocrService.GetInstalledWindowsLanguages();
+            foreach (var info in winLangs)
+            {
+                if (info.LanguageTag.StartsWith("vi", StringComparison.OrdinalIgnoreCase))
+                {
+                    return info.LanguageTag;
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to auto
+        }
+
+        return "auto";
+    }
+
+    private static Bitmap CropAndUpscaleForPopupOcr(Bitmap source)
+    {
+        int cropX = 0;
+        int cropY = 0;
+        int cropW = source.Width;
+        int cropH = source.Height;
+
+        if (source.Width >= 210 && source.Height >= 48)
+        {
+            cropX = Math.Clamp((int)Math.Round(source.Width * 0.19), 44, 72);
+            int rightMargin = 28;
+            int topMargin = 4;
+            int bottomMargin = 4;
+            cropW = Math.Max(80, source.Width - cropX - rightMargin);
+            cropY = topMargin;
+            cropH = Math.Max(28, source.Height - topMargin - bottomMargin);
+        }
+
+        var upscaled = new Bitmap(cropW * 2, cropH * 2, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(upscaled))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.SmoothingMode = SmoothingMode.HighQuality;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(source, new Rectangle(0, 0, upscaled.Width, upscaled.Height), new Rectangle(cropX, cropY, cropW, cropH), GraphicsUnit.Pixel);
+        }
+
+        return upscaled;
+    }
+
+    private static IReadOnlyList<string> TryExtractPopupTextViaUiAutomation(nint hwnd, string appName)
+    {
+        try
+        {
+            var root = AutomationElement.FromHandle(hwnd);
+            if (root is null)
+            {
+                return Array.Empty<string>();
+            }
+
+            var collected = new List<string>(8);
+            var stack = new Stack<(AutomationElement El, int Depth)>();
+            stack.Push((root, 0));
+            int visited = 0;
+
+            while (stack.Count > 0 && visited < 45 && collected.Count < 8)
+            {
+                var (el, depth) = stack.Pop();
+                visited++;
+
+                ControlType? ctrlType = null;
+                try
+                {
+                    ctrlType = el.Current.ControlType;
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (ctrlType == ControlType.Button)
+                {
+                    continue;
+                }
+
+                string? name = null;
+                try
+                {
+                    name = el.Current.Name;
+                }
+                catch
+                {
+                    // Ignore transient element errors
+                }
+
+                if (depth > 0 && !string.IsNullOrWhiteSpace(name))
+                {
+                    collected.Add(name.Trim());
+                }
+
+                if (depth >= 8)
+                {
+                    continue;
+                }
+
+                AutomationElement? child = null;
+                try
+                {
+                    child = TreeWalker.ContentViewWalker.GetLastChild(el);
+                }
+                catch
+                {
+                    child = null;
+                }
+
+                while (child is not null)
+                {
+                    stack.Push((child, depth + 1));
+                    try
+                    {
+                        child = TreeWalker.ContentViewWalker.GetPreviousSibling(child);
+                    }
+                    catch
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (collected.Count == 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            return WpnToastPayloadParser.CleanCustomPopupOcrLines(string.Join("\n", collected), appName);
+        }
+        catch
+        {
+            return Array.Empty<string>();
         }
     }
 

@@ -15,7 +15,8 @@ public enum CaptureOverlayMode
 {
     OcrRegion = 0,
     ColorPicker = 1,
-    ScreenshotAnnotate = 2
+    ScreenshotAnnotate = 2,
+    QrScan = 3
 }
 
 public sealed record PickedColorResult(string Hex, string RgbCss, System.Windows.Media.Color Color);
@@ -56,6 +57,8 @@ public partial class ScreenCaptureOverlayWindow : Window
     private CaptureOverlayMode _mode;
     private bool _isDraggingSelection;
     private System.Windows.Point _dragStartDip;
+    private List<Rectangle> _visibleWindowRectsPx = new();
+    private Rectangle? _hoveredWindowRectPx;
 
     public ScreenCaptureOverlayWindow()
     {
@@ -80,6 +83,7 @@ public partial class ScreenCaptureOverlayWindow : Window
     }
 
     public event Action<OcrCapturedRegion>? OcrRegionCaptured;
+    public event Action<OcrCapturedRegion>? QrRegionCaptured;
     public event Action<Bitmap>? AnnotateRegionCaptured;
     public event Action<PickedColorResult, bool>? ColorPicked;
 
@@ -91,6 +95,10 @@ public partial class ScreenCaptureOverlayWindow : Window
         _isDraggingSelection = false;
         _lastLoupeBx = -1;
         _lastLoupeBy = -1;
+        _hoveredWindowRectPx = null;
+        _visibleWindowRectsPx = mode == CaptureOverlayMode.QrScan
+            ? NativeMethods.GetVisibleWindowRectsPx()
+            : new List<Rectangle>();
         SelectionBox.Visibility = Visibility.Collapsed;
         SelectionSizeBadge.Visibility = Visibility.Collapsed;
 
@@ -129,6 +137,12 @@ public partial class ScreenCaptureOverlayWindow : Window
             DimVeil.Visibility = Visibility.Visible;
             LoupeCard.Visibility = Visibility.Collapsed;
             TopHintText.Text = "📸 Kéo chuột chọn vùng chụp màn hình Đánh dấu & Che mờ thông tin • Esc để hủy";
+        }
+        else if (mode == CaptureOverlayMode.QrScan)
+        {
+            DimVeil.Visibility = Visibility.Visible;
+            LoupeCard.Visibility = Visibility.Collapsed;
+            TopHintText.Text = "📷 Kéo chọn vùng chứa mã QR hoặc Click để chọn cả cửa sổ / tab • Esc để hủy";
         }
         else
         {
@@ -229,6 +243,10 @@ public partial class ScreenCaptureOverlayWindow : Window
 
         if (!_isDraggingSelection)
         {
+            if (_mode == CaptureOverlayMode.QrScan)
+            {
+                UpdateHoveredWindowHighlight(currentDip);
+            }
             return;
         }
 
@@ -250,9 +268,63 @@ public partial class ScreenCaptureOverlayWindow : Window
         SelectionSizeBadge.Visibility = Visibility.Visible;
     }
 
+    private void UpdateHoveredWindowHighlight(System.Windows.Point cursorDip)
+    {
+        if (_frozenBitmap is null || ActualWidth <= 0 || ActualHeight <= 0)
+        {
+            return;
+        }
+
+        var (bx, by) = DipToBitmapCoords(cursorDip);
+        int screenX = _virtualLeftPx + bx;
+        int screenY = _virtualTopPx + by;
+
+        Rectangle? hit = null;
+        for (int i = 0; i < _visibleWindowRectsPx.Count; i++)
+        {
+            if (_visibleWindowRectsPx[i].Contains(screenX, screenY))
+            {
+                hit = _visibleWindowRectsPx[i];
+                break;
+            }
+        }
+
+        _hoveredWindowRectPx = hit;
+        if (hit is not { } rect)
+        {
+            SelectionBox.Visibility = Visibility.Collapsed;
+            SelectionSizeBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        double scaleX = ActualWidth / _frozenWidth;
+        double scaleY = ActualHeight / _frozenHeight;
+
+        int clampL = Math.Clamp(rect.Left - _virtualLeftPx, 0, _frozenWidth - 1);
+        int clampT = Math.Clamp(rect.Top - _virtualTopPx, 0, _frozenHeight - 1);
+        int clampR = Math.Clamp(rect.Right - _virtualLeftPx, clampL + 1, _frozenWidth);
+        int clampB = Math.Clamp(rect.Bottom - _virtualTopPx, clampT + 1, _frozenHeight);
+
+        double dipX = clampL * scaleX;
+        double dipY = clampT * scaleY;
+        double dipW = Math.Max(1, (clampR - clampL) * scaleX);
+        double dipH = Math.Max(1, (clampB - clampT) * scaleY);
+
+        Canvas.SetLeft(SelectionBox, dipX);
+        Canvas.SetTop(SelectionBox, dipY);
+        SelectionBox.Width = dipW;
+        SelectionBox.Height = dipH;
+        SelectionBox.Visibility = Visibility.Visible;
+
+        SelectionSizeText.Text = $"Click để quét cửa sổ/tab ({clampR - clampL} × {clampB - clampT})";
+        Canvas.SetLeft(SelectionSizeBadge, dipX + 8);
+        Canvas.SetTop(SelectionSizeBadge, Math.Max(4, dipY + 8));
+        SelectionSizeBadge.Visibility = Visibility.Visible;
+    }
+
     private void OnCanvasMouseLeftUp(object sender, MouseButtonEventArgs e)
     {
-        if (_mode is not (CaptureOverlayMode.OcrRegion or CaptureOverlayMode.ScreenshotAnnotate)
+        if (_mode is not (CaptureOverlayMode.OcrRegion or CaptureOverlayMode.ScreenshotAnnotate or CaptureOverlayMode.QrScan)
             || !_isDraggingSelection
             || _frozenBitmap is null)
         {
@@ -273,18 +345,33 @@ public partial class ScreenCaptureOverlayWindow : Window
 
         int cropW = px2 - px1;
         int cropH = py2 - py1;
+        Rectangle cropRect;
+
         if (cropW < 8 || cropH < 8)
         {
-            SelectionBox.Visibility = Visibility.Collapsed;
-            SelectionSizeBadge.Visibility = Visibility.Collapsed;
-            return;
+            if (_mode == CaptureOverlayMode.QrScan && _hoveredWindowRectPx is { } winRect)
+            {
+                int wx1 = Math.Clamp(winRect.Left - _virtualLeftPx, 0, _frozenBitmap.Width - 1);
+                int wy1 = Math.Clamp(winRect.Top - _virtualTopPx, 0, _frozenBitmap.Height - 1);
+                int wx2 = Math.Clamp(winRect.Right - _virtualLeftPx, wx1 + 1, _frozenBitmap.Width);
+                int wy2 = Math.Clamp(winRect.Bottom - _virtualTopPx, wy1 + 1, _frozenBitmap.Height);
+                cropRect = new Rectangle(wx1, wy1, wx2 - wx1, wy2 - wy1);
+            }
+            else
+            {
+                SelectionBox.Visibility = Visibility.Collapsed;
+                SelectionSizeBadge.Visibility = Visibility.Collapsed;
+                return;
+            }
         }
-
-        var cropRect = new Rectangle(
-            Math.Clamp(px1, 0, _frozenBitmap.Width - 1),
-            Math.Clamp(py1, 0, _frozenBitmap.Height - 1),
-            Math.Min(cropW, _frozenBitmap.Width - px1),
-            Math.Min(cropH, _frozenBitmap.Height - py1));
+        else
+        {
+            cropRect = new Rectangle(
+                Math.Clamp(px1, 0, _frozenBitmap.Width - 1),
+                Math.Clamp(py1, 0, _frozenBitmap.Height - 1),
+                Math.Min(cropW, _frozenBitmap.Width - px1),
+                Math.Min(cropH, _frozenBitmap.Height - py1));
+        }
 
         CaptureOverlayMode completedMode = _mode;
         Bitmap cropped = _frozenBitmap.Clone(cropRect, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
@@ -297,6 +384,10 @@ public partial class ScreenCaptureOverlayWindow : Window
         if (completedMode == CaptureOverlayMode.ScreenshotAnnotate)
         {
             AnnotateRegionCaptured?.Invoke(cropped);
+        }
+        else if (completedMode == CaptureOverlayMode.QrScan)
+        {
+            QrRegionCaptured?.Invoke(new OcrCapturedRegion(cropped, screenLeftPx, screenTopPx, screenWidthPx, screenHeightPx));
         }
         else
         {

@@ -70,7 +70,178 @@ public sealed record IslandNotificationItem(
     DateTimeOffset ReceivedAtUtc,
     string? IconSource = null,
     string? FallbackIconSource = null,
-    string? PreviewImageSource = null);
+    string? PreviewImageSource = null,
+    string? ActionUri = null,
+    string? LaunchAppId = null);
+
+public enum NotificationMuteMode
+{
+    Active = 0,
+    Silent = 1,
+    Snoozed = 2,
+    Blocked = 3
+}
+
+/// <summary>
+/// Thread-safe per-app notification mute/snooze policy supporting Silent (deliver to Notification Center
+/// without popping a banner), Snoozed (temporarily suppress), and Blocked (permanently suppress).
+/// </summary>
+public sealed class NotificationMuteRegistry
+{
+    private sealed record MuteEntry(NotificationMuteMode Mode, DateTimeOffset? ExpiresAtUtc);
+
+    private readonly Func<DateTimeOffset> _clock;
+    private readonly object _sync = new();
+    private readonly Dictionary<string, MuteEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
+
+    public event Action? Changed;
+
+    public NotificationMuteRegistry(Func<DateTimeOffset>? clock = null)
+    {
+        _clock = clock ?? (() => DateTimeOffset.UtcNow);
+    }
+
+    public void LoadPermanentBlockedApps(IEnumerable<string>? apps)
+    {
+        lock (_sync)
+        {
+            foreach (string key in _entries.Where(kv => kv.Value.Mode == NotificationMuteMode.Blocked).Select(kv => kv.Key).ToList())
+            {
+                _entries.Remove(key);
+            }
+
+            if (apps is not null)
+            {
+                foreach (string app in apps)
+                {
+                    string clean = (app ?? string.Empty).Trim();
+                    if (clean.Length > 0)
+                    {
+                        _entries[clean] = new MuteEntry(NotificationMuteMode.Blocked, null);
+                    }
+                }
+            }
+        }
+
+        Changed?.Invoke();
+    }
+
+    public void SetSilent(string appName, TimeSpan duration)
+    {
+        string clean = (appName ?? string.Empty).Trim();
+        if (clean.Length == 0 || duration <= TimeSpan.Zero) return;
+        lock (_sync)
+        {
+            _entries[clean] = new MuteEntry(NotificationMuteMode.Silent, _clock().Add(duration));
+        }
+
+        Changed?.Invoke();
+    }
+
+    public void SetSnoozed(string appName, TimeSpan duration)
+    {
+        string clean = (appName ?? string.Empty).Trim();
+        if (clean.Length == 0 || duration <= TimeSpan.Zero) return;
+        lock (_sync)
+        {
+            _entries[clean] = new MuteEntry(NotificationMuteMode.Snoozed, _clock().Add(duration));
+        }
+
+        Changed?.Invoke();
+    }
+
+    public void SetBlockedPermanently(string appName)
+    {
+        string clean = (appName ?? string.Empty).Trim();
+        if (clean.Length == 0) return;
+        lock (_sync)
+        {
+            _entries[clean] = new MuteEntry(NotificationMuteMode.Blocked, null);
+        }
+
+        Changed?.Invoke();
+    }
+
+    public bool Unmute(string appName)
+    {
+        string clean = (appName ?? string.Empty).Trim();
+        if (clean.Length == 0) return false;
+        bool removed;
+        lock (_sync)
+        {
+            removed = _entries.Remove(clean);
+        }
+
+        if (removed)
+        {
+            Changed?.Invoke();
+        }
+
+        return removed;
+    }
+
+    public void UnmuteAll()
+    {
+        lock (_sync)
+        {
+            _entries.Clear();
+        }
+
+        Changed?.Invoke();
+    }
+
+    public NotificationMuteMode GetMode(string? appName)
+    {
+        string clean = (appName ?? string.Empty).Trim();
+        if (clean.Length == 0) return NotificationMuteMode.Active;
+
+        DateTimeOffset now = _clock();
+        lock (_sync)
+        {
+            if (!_entries.TryGetValue(clean, out var entry))
+            {
+                return NotificationMuteMode.Active;
+            }
+
+            if (entry.ExpiresAtUtc is not null && now >= entry.ExpiresAtUtc.Value)
+            {
+                _entries.Remove(clean);
+                return NotificationMuteMode.Active;
+            }
+
+            return entry.Mode;
+        }
+    }
+
+    public IReadOnlyList<string> GetPermanentBlockedApps()
+    {
+        lock (_sync)
+        {
+            return _entries
+                .Where(kv => kv.Value.Mode == NotificationMuteMode.Blocked)
+                .Select(kv => kv.Key)
+                .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+    }
+
+    public int GetActiveRulesCount()
+    {
+        DateTimeOffset now = _clock();
+        lock (_sync)
+        {
+            foreach (string expired in _entries
+                .Where(kv => kv.Value.ExpiresAtUtc is not null && now >= kv.Value.ExpiresAtUtc.Value)
+                .Select(kv => kv.Key)
+                .ToList())
+            {
+                _entries.Remove(expired);
+            }
+
+            return _entries.Count;
+        }
+    }
+}
 
 public sealed record IslandToastLayoutPlan(
     double TargetPanelWidthDip,
@@ -169,6 +340,8 @@ public sealed class NotificationFeedBuffer
     private string _lastSignature = string.Empty;
     private DateTimeOffset _lastAcceptedUtc;
 
+    public event Action? Changed;
+
     public NotificationFeedBuffer(
         int maxItems = 15,
         TimeSpan? dedupeWindow = null,
@@ -186,7 +359,9 @@ public sealed class NotificationFeedBuffer
         out IslandNotificationItem? accepted,
         string? iconSource = null,
         string? fallbackIconSource = null,
-        string? previewImageSource = null)
+        string? previewImageSource = null,
+        string? actionUri = null,
+        string? launchAppId = null)
     {
         accepted = null;
         string cleanTitle = (title ?? string.Empty).Trim();
@@ -217,6 +392,13 @@ public sealed class NotificationFeedBuffer
             _lastSignature = sig;
             _lastAcceptedUtc = now;
 
+            string? resolvedActionUri = string.IsNullOrWhiteSpace(actionUri) ? null : actionUri.Trim();
+            if (resolvedActionUri is null
+                && WpnToastPayloadParser.TryExtractSafeActionUrl(null, cleanTitle, cleanBody, out string? inlineUrl))
+            {
+                resolvedActionUri = inlineUrl;
+            }
+
             var item = new IslandNotificationItem(
                 Guid.NewGuid().ToString("N"),
                 cleanApp,
@@ -225,7 +407,9 @@ public sealed class NotificationFeedBuffer
                 now,
                 string.IsNullOrWhiteSpace(iconSource) ? null : iconSource.Trim(),
                 string.IsNullOrWhiteSpace(fallbackIconSource) ? null : fallbackIconSource.Trim(),
-                string.IsNullOrWhiteSpace(previewImageSource) ? null : previewImageSource.Trim());
+                string.IsNullOrWhiteSpace(previewImageSource) ? null : previewImageSource.Trim(),
+                resolvedActionUri,
+                string.IsNullOrWhiteSpace(launchAppId) ? null : launchAppId.Trim());
 
             _items.Insert(0, item);
             while (_items.Count > _maxItems)
@@ -234,8 +418,10 @@ public sealed class NotificationFeedBuffer
             }
 
             accepted = item;
-            return true;
         }
+
+        Changed?.Invoke();
+        return true;
     }
 
     public IReadOnlyList<IslandNotificationItem> GetRecent()
@@ -246,6 +432,32 @@ public sealed class NotificationFeedBuffer
         }
     }
 
+    public bool RemoveById(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
+        lock (_sync)
+        {
+            int idx = _items.FindIndex(item => string.Equals(item.Id, id, StringComparison.Ordinal));
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            _items.RemoveAt(idx);
+            if (_items.Count == 0)
+            {
+                _lastSignature = string.Empty;
+            }
+        }
+
+        Changed?.Invoke();
+        return true;
+    }
+
     public void Clear()
     {
         lock (_sync)
@@ -253,6 +465,8 @@ public sealed class NotificationFeedBuffer
             _items.Clear();
             _lastSignature = string.Empty;
         }
+
+        Changed?.Invoke();
     }
 }
 
@@ -294,13 +508,25 @@ public static class WpnToastPayloadParser
         out string title,
         out string body,
         out string? appLogoUri,
-        out string? previewImageUri)
+        out string? previewImageUri) =>
+        TryParseToastXml(utf8XmlBytes, rawPrimaryId, out appName, out title, out body, out appLogoUri, out previewImageUri, out _);
+
+    public static bool TryParseToastXml(
+        ReadOnlySpan<byte> utf8XmlBytes,
+        string? rawPrimaryId,
+        out string appName,
+        out string title,
+        out string body,
+        out string? appLogoUri,
+        out string? previewImageUri,
+        out string? actionUri)
     {
         appName = string.Empty;
         title = string.Empty;
         body = string.Empty;
         appLogoUri = null;
         previewImageUri = null;
+        actionUri = null;
 
         if (utf8XmlBytes.IsEmpty || utf8XmlBytes.Length > MaxXmlPayloadBytes)
         {
@@ -330,6 +556,7 @@ public static class WpnToastPayloadParser
         var mainLines = new List<string>(6);
         string? attribution = null;
         string? inlineFallbackImage = null;
+        string? launchAttr = null;
 
         try
         {
@@ -350,7 +577,11 @@ public static class WpnToastPayloadParser
 
                 if (reader.NodeType == XmlNodeType.Element)
                 {
-                    if (string.Equals(reader.LocalName, "binding", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(reader.LocalName, "toast", StringComparison.OrdinalIgnoreCase))
+                    {
+                        launchAttr ??= reader.GetAttribute("launch");
+                    }
+                    else if (string.Equals(reader.LocalName, "binding", StringComparison.OrdinalIgnoreCase))
                     {
                         if (!finishedFirstBinding)
                         {
@@ -443,6 +674,11 @@ public static class WpnToastPayloadParser
         {
             title = bodyParts[0];
             body = bodyParts.Count > 1 ? string.Join(" • ", bodyParts.Skip(1)) : string.Empty;
+        }
+
+        if (TryExtractSafeActionUrl(launchAttr, title, body, out string? safeUrl))
+        {
+            actionUri = safeUrl;
         }
 
         return title.Length > 0;
@@ -758,6 +994,259 @@ public static class WpnToastPayloadParser
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Decides whether a WPN badge update should emit a fallback notification.
+    /// Emits only when the unread badge count strictly increases and no full toast
+    /// for the same handler was just received, preventing repeated alerts when apps
+    /// like Unigram periodically re-write the same unread count.
+    /// </summary>
+    public static bool ShouldEmitBadgeFallback(int previousCount, int currentCount, bool hasRecentToast)
+    {
+        if (currentCount <= 0 || hasRecentToast)
+        {
+            return false;
+        }
+
+        int normalizedPrev = Math.Max(0, previousCount);
+        return currentCount > normalizedPrev;
+    }
+
+    /// <summary>
+    /// Extracts the first safe HTTP/HTTPS URL from a toast launch attribute or notification text
+    /// so clicking a notification card can open the target link cleanly.
+    /// </summary>
+    public static bool TryExtractSafeActionUrl(string? launchAttr, string? title, string? body, out string? url)
+    {
+        url = null;
+        foreach (string? candidateSource in new[] { launchAttr, body, title })
+        {
+            if (string.IsNullOrWhiteSpace(candidateSource))
+            {
+                continue;
+            }
+
+            int idx = candidateSource.IndexOf("https://", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                idx = candidateSource.IndexOf("http://", StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (idx < 0)
+            {
+                continue;
+            }
+
+            int end = idx;
+            while (end < candidateSource.Length && !char.IsWhiteSpace(candidateSource[end])
+                   && candidateSource[end] is not ('"' or '\'' or '<' or '>' or '|' or ';'))
+            {
+                end++;
+            }
+
+            string raw = candidateSource[idx..end].TrimEnd('.', ',', ')', ']', '}', '!', '?');
+            if (Uri.TryCreate(raw, UriKind.Absolute, out Uri? parsed)
+                && (string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+                && !string.IsNullOrWhiteSpace(parsed.Host))
+            {
+                url = parsed.AbsoluteUri;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Removes avatar / close-button OCR noise (e.g. lone CJK icon glyphs, "1 x", "| 3", trailing "x" button marks)
+    /// from custom corner notification popups such as Zalo PC while preserving valid Vietnamese and English text.
+    /// </summary>
+    public static IReadOnlyList<string> CleanCustomPopupOcrLines(string? rawText, string? appName)
+    {
+        if (string.IsNullOrWhiteSpace(rawText))
+        {
+            return Array.Empty<string>();
+        }
+
+        string[] rawLines = rawText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var cleaned = new List<string>(5);
+
+        foreach (string rawLine in rawLines)
+        {
+            string line = CollapseWhitespace(rawLine);
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            line = StripPopupEdgeNoise(line);
+            if (line.Length < 2)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(appName)
+                && string.Equals(line, appName.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (IsPopupNoiseLine(line))
+            {
+                continue;
+            }
+
+            if (cleaned.Count > 0 && string.Equals(cleaned[^1], line, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            cleaned.Add(line);
+            if (cleaned.Count >= 5)
+            {
+                break;
+            }
+        }
+
+        return cleaned;
+    }
+
+    private static string StripPopupEdgeNoise(string line)
+    {
+        string cur = line.Trim();
+
+        // Iteratively strip short leading icon/avatar artifacts like "了. 1、 ", "全 ", "Ã. 从 ", "| 3 ", "F.- "
+        for (int pass = 0; pass < 3 && cur.Length > 3; pass++)
+        {
+            int spaceIdx = cur.IndexOf(' ');
+            if (spaceIdx <= 0 || spaceIdx > 6)
+            {
+                break;
+            }
+
+            string prefix = cur[..spaceIdx];
+            string rest = cur[(spaceIdx + 1)..].TrimStart();
+            if (rest.Length < 2)
+            {
+                break;
+            }
+
+            bool looksLikeIconToken = HasCjkGlyph(prefix)
+                || prefix.All(c => !char.IsLetter(c) || c == 'F' && prefix.Contains(".-", StringComparison.Ordinal))
+                || (prefix.Length <= 2 && prefix.Contains('.'));
+
+            if (!looksLikeIconToken)
+            {
+                break;
+            }
+
+            cur = rest;
+        }
+
+        // Strip trailing close-button OCR artifacts (" x", " ×", " - 工 \"", etc.)
+        string[] trailingNoiseTokens = [" x", " X", " ×", " ✕", " ✖", " 工 \"", " 工”", " - 工 \""];
+        foreach (string suffix in trailingNoiseTokens)
+        {
+            if (cur.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                cur = cur[..^suffix.Length].TrimEnd();
+            }
+        }
+
+        cur = cur.Trim(' ', '-', '•', '|');
+        return cur;
+    }
+
+    private static bool IsPopupNoiseLine(string line)
+    {
+        // Reject close-button fragments like "1 x", "ì x", "| x", "x"
+        if (line.Length <= 4)
+        {
+            string compact = line.Replace(" ", string.Empty);
+            if (compact.Length <= 2 && compact.EndsWith("x", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (compact.Length <= 2 && compact.EndsWith("×", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        int meaningfulChars = 0;
+        foreach (char c in line)
+        {
+            if (char.IsLetterOrDigit(c) && !IsCjkCodePoint(c))
+            {
+                meaningfulChars++;
+            }
+        }
+
+        // Pure punctuation or isolated CJK/avatar misreads without real words
+        return meaningfulChars == 0 && !HasCjkGlyph(line);
+    }
+
+    private static bool HasCjkGlyph(string s)
+    {
+        foreach (char c in s)
+        {
+            if (IsCjkCodePoint(c))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsCjkCodePoint(char c) =>
+        c is (>= '\u4E00' and <= '\u9FFF') or (>= '\u3400' and <= '\u4DBF');
+
+    /// <summary>
+    /// Ensures a clear separation between notification title (top) and message body (bottom),
+    /// splitting merged speaker/subject prefixes like "Name: message" or "Name 说：message" when body is empty.
+    /// </summary>
+    public static (string DisplayTitle, string DisplayBody) SplitDisplayTitleAndBody(string? appName, string? title, string? body)
+    {
+        string cleanTitle = (title ?? string.Empty).Trim();
+        string cleanBody = (body ?? string.Empty).Trim();
+        if (cleanTitle.Length == 0)
+        {
+            cleanTitle = string.IsNullOrWhiteSpace(appName) ? "Thông báo" : appName.Trim();
+        }
+
+        if (cleanBody.Length > 0)
+        {
+            return (cleanTitle, cleanBody);
+        }
+
+        string[] separators = [" 说：", " 说:", "说：", "说:", ": ", "："];
+        foreach (string sep in separators)
+        {
+            int idx = cleanTitle.IndexOf(sep, StringComparison.Ordinal);
+            if (idx < 3 || idx > 80)
+            {
+                continue;
+            }
+
+            string left = cleanTitle[..idx].Trim();
+            string right = cleanTitle[(idx + sep.Length)..].Trim();
+            if (left.Length < 3 || right.Length < 2)
+            {
+                continue;
+            }
+
+            if (left.EndsWith("http", StringComparison.OrdinalIgnoreCase)
+                || left.EndsWith("https", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            return (left, right);
+        }
+
+        return (cleanTitle, string.Empty);
     }
 
     private static string CollapseWhitespace(string input)

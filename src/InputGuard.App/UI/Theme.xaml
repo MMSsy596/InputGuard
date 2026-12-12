@@ -8,6 +8,7 @@
     <SolidColorBrush x:Key="BgPrimaryBrush" Color="#090E1A" po:Freeze="True" />
     <SolidColorBrush x:Key="BgCardBrush" Color="#162033" po:Freeze="True" />
     <SolidColorBrush x:Key="BgInputBrush" Color="#0B111E" po:Freeze="True" />
+    <SolidColorBrush x:Key="PopupCardBgBrush" Color="#141C2B" po:Freeze="True" />
     <SolidColorBrush x:Key="BorderSubtleBrush" Color="#2E405E" po:Freeze="True" />
     <SolidColorBrush x:Key="SubtlePanelBgBrush" Color="#202C42" po:Freeze="True" />
     <SolidColorBrush x:Key="SubtlePanelHoverBgBrush" Color="#2B3B57" po:Freeze="True" />

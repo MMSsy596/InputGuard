@@ -94,9 +94,7 @@ public partial class OcrResultWindow : Window
             ResultTextBox.FontSize = 13.5;
             Width = 540;
             Height = 320;
-            Rect primaryWa = SystemParameters.WorkArea;
-            Left = primaryWa.Left + ((primaryWa.Width - Width) / 2.0);
-            Top = primaryWa.Top + ((primaryWa.Height - Height) / 2.0);
+            WindowMotionHelper.PositionOnActiveMonitor(this, verticalRatio: 0.5);
             return;
         }
 

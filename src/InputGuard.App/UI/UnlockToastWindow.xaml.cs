@@ -51,10 +51,7 @@ public partial class UnlockToastWindow : Window
         }
 
         UpdateLayout();
-        Rect workArea = SystemParameters.WorkArea;
-        double w = ActualWidth > 0 ? ActualWidth : 180;
-        Left = workArea.Left + (workArea.Width - w) / 2;
-        Top = workArea.Top + 22;
+        WindowMotionHelper.PositionOnActiveMonitor(this, fixedTopOffsetDip: 22.0);
 
         LiquidGlassHelper.EnableClearLiquidGlass(this);
         LiquidGlassHelper.ApplyRoundedRegion(this, 22.0);

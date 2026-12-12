@@ -32,8 +32,22 @@ public sealed class QrCodeMatrix
         new(5, 24, 2, 43, 0, 0, new[] { 6, 30 }),
         new(6, 16, 4, 27, 0, 0, new[] { 6, 34 }),
         new(7, 18, 4, 31, 0, 0, new[] { 6, 22, 38 }),
-        new(8, 22, 2, 38, 2, 39, new[] { 6, 24, 42 })
+        new(8, 22, 2, 38, 2, 39, new[] { 6, 24, 42 }),
+        new(9, 22, 3, 36, 2, 37, new[] { 6, 26, 46 }),
+        new(10, 26, 4, 43, 1, 44, new[] { 6, 28, 50 }),
+        new(11, 30, 1, 50, 4, 51, new[] { 6, 30, 54 }),
+        new(12, 22, 6, 36, 2, 37, new[] { 6, 32, 58 }),
+        new(13, 22, 8, 37, 1, 38, new[] { 6, 34, 62 }),
+        new(14, 24, 4, 40, 5, 41, new[] { 6, 26, 46, 66 }),
+        new(15, 24, 5, 41, 5, 42, new[] { 6, 26, 48, 70 }),
+        new(16, 28, 7, 45, 3, 46, new[] { 6, 26, 50, 74 }),
+        new(17, 28, 10, 46, 1, 47, new[] { 6, 30, 54, 78 }),
+        new(18, 26, 9, 43, 4, 44, new[] { 6, 30, 56, 82 }),
+        new(19, 26, 3, 44, 11, 45, new[] { 6, 30, 58, 86 }),
+        new(20, 26, 3, 41, 13, 42, new[] { 6, 34, 62, 90 })
     };
+
+    public const int MaxByteCapacity = 666;
 
     private readonly bool[,] _modules;
 
@@ -53,12 +67,13 @@ public sealed class QrCodeMatrix
         ArgumentException.ThrowIfNullOrEmpty(text);
         byte[] payload = Encoding.UTF8.GetBytes(text);
 
-        // Byte mode: 4-bit mode (0100) + 8-bit length (for v1..9) + payload bytes
+        // Byte mode: 4-bit mode (0100) + 8-bit length (v1..9) or 16-bit length (v10..40) + payload bytes
         VersionSpec? chosen = null;
         foreach (var spec in SpecsLevelM)
         {
-            // Overhead is 4 + 8 = 12 bits -> capacity in bytes = floor((TotalDataCodewords * 8 - 12) / 8) = TotalDataCodewords - 2
-            if (payload.Length <= spec.TotalDataCodewords - 2)
+            int countBits = spec.Version >= 10 ? 16 : 8;
+            int capacityBytes = ((spec.TotalDataCodewords * 8) - 4 - countBits) / 8;
+            if (payload.Length <= capacityBytes)
             {
                 chosen = spec;
                 break;
@@ -67,11 +82,11 @@ public sealed class QrCodeMatrix
 
         if (chosen is null)
         {
-            throw new ArgumentOutOfRangeException(nameof(text), "Chuỗi mã QR vượt quá giới hạn 152 byte UTF-8.");
+            throw new ArgumentOutOfRangeException(nameof(text), $"Chuỗi mã QR vượt quá giới hạn {MaxByteCapacity} byte UTF-8.");
         }
 
         VersionSpec v = chosen.Value;
-        byte[] dataCodewords = BuildDataCodewords(payload, v.TotalDataCodewords);
+        byte[] dataCodewords = BuildDataCodewords(payload, v.TotalDataCodewords, v.Version >= 10 ? 16 : 8);
         byte[] allCodewords = InterleaveWithEcc(dataCodewords, v);
 
         int size = 17 + (4 * v.Version);
@@ -104,14 +119,14 @@ public sealed class QrCodeMatrix
         return new QrCodeMatrix(size, bestGrid!);
     }
 
-    private static byte[] BuildDataCodewords(byte[] payload, int totalDataCodewords)
+    private static byte[] BuildDataCodewords(byte[] payload, int totalDataCodewords, int charCountBits)
     {
         var bits = new List<bool>(totalDataCodewords * 8);
 
         // Mode indicator: Byte = 0100
         AppendBits(bits, 0b0100, 4);
-        // Character count indicator (8 bits for versions 1..9)
-        AppendBits(bits, payload.Length, 8);
+        // Character count indicator (8 bits for v1..9, 16 bits for v10..40)
+        AppendBits(bits, payload.Length, charCountBits);
 
         foreach (byte b in payload)
         {

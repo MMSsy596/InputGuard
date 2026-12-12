@@ -60,10 +60,18 @@ public sealed class ProductivityAndRemoteTests : IDisposable
         };
         Assert.False(duplicateInternal.Validate().IsValid);
 
-        // Out-of-range port and clipboard limit must fail
+        // Out-of-range port, clipboard limit, pomodoro and alarm snooze must fail
         Assert.False((def with { Productivity = def.Productivity with { LanRemotePort = 80 } }).Validate().IsValid);
         Assert.False((def with { Productivity = def.Productivity with { MaxClipboardItems = 5 } }).Validate().IsValid);
         Assert.False((def with { Productivity = def.Productivity with { PomodoroFocusMinutes = 0 } }).Validate().IsValid);
+        Assert.False((def with { Productivity = def.Productivity with { TimerAlarmSnoozeMinutes = 0 } }).Validate().IsValid);
+        Assert.False((def with { Productivity = def.Productivity with { TimerAlarmSnoozeMinutes = 61 } }).Validate().IsValid);
+
+        Assert.Equal(10, ProductivityConfig.MaxTimerAlarmRingMinutes);
+        Assert.Equal(10, def.Productivity.TimerAlarmSnoozeMinutes);
+        Assert.Equal(10, (def.Productivity with { TimerAlarmSnoozeMinutes = 0 }).Normalize().TimerAlarmSnoozeMinutes);
+        Assert.Equal(60, (def.Productivity with { TimerAlarmSnoozeMinutes = 999 }).Normalize().TimerAlarmSnoozeMinutes);
+        Assert.True((def with { Productivity = def.Productivity with { TimerAlarmSnoozeMinutes = 15 } }).Validate().IsValid);
 
         // Schema v5 -> v6 migration populates clean defaults
         var v5Config = def with { SchemaVersion = 5, Productivity = null! };
@@ -193,8 +201,8 @@ public sealed class ProductivityAndRemoteTests : IDisposable
         var qrV7 = QrCodeMatrix.Encode(new string('A', 120));
         Assert.Equal(45, qrV7.Size);
 
-        // Payload > 152 bytes rejected deterministically
-        Assert.Throws<ArgumentOutOfRangeException>(() => QrCodeMatrix.Encode(new string('X', 200)));
+        // Payload > MaxByteCapacity (666 bytes) rejected deterministically
+        Assert.Throws<ArgumentOutOfRangeException>(() => QrCodeMatrix.Encode(new string('X', QrCodeMatrix.MaxByteCapacity + 1)));
     }
 
     [Fact]
@@ -264,8 +272,74 @@ public sealed class ProductivityAndRemoteTests : IDisposable
         Assert.Equal(4, recent.Count);
         Assert.Equal("Msg 5", recent[0].Title);
 
+        // Single-item dismissal for Notification Center screen
+        Assert.True(feed.RemoveById(recent[1].Id));
+        Assert.False(feed.RemoveById("missing-id"));
+        Assert.False(feed.RemoveById(null));
+        Assert.Equal(3, feed.GetRecent().Count);
+
+        // Badge fallback must only fire when unread count strictly increases and no recent toast arrived
+        Assert.False(WpnToastPayloadParser.ShouldEmitBadgeFallback(32, 32, hasRecentToast: false));
+        Assert.False(WpnToastPayloadParser.ShouldEmitBadgeFallback(32, 28, hasRecentToast: false));
+        Assert.False(WpnToastPayloadParser.ShouldEmitBadgeFallback(0, 0, hasRecentToast: false));
+        Assert.False(WpnToastPayloadParser.ShouldEmitBadgeFallback(32, 33, hasRecentToast: true));
+        Assert.True(WpnToastPayloadParser.ShouldEmitBadgeFallback(32, 33, hasRecentToast: false));
+        Assert.True(WpnToastPayloadParser.ShouldEmitBadgeFallback(0, 1, hasRecentToast: false));
+
+        // Safe URL extraction from toast launch attribute or notification text
+        Assert.True(WpnToastPayloadParser.TryExtractSafeActionUrl("action=open;url=https://github.com/org/repo)", "Title", "Body", out string? launchUrl));
+        Assert.Equal("https://github.com/org/repo", launchUrl);
+        Assert.True(WpnToastPayloadParser.TryExtractSafeActionUrl(null, "Check this", "Open https://example.com/test?a=1.", out string? bodyUrl));
+        Assert.Equal("https://example.com/test?a=1", bodyUrl);
+        Assert.False(WpnToastPayloadParser.TryExtractSafeActionUrl("javascript:alert(1)", "file:///C:/Windows/win.ini", "no links", out _));
+
+        // Per-app mute registry: silent, snoozed (auto-expire), permanent block, unmute
+        var muteClock = now;
+        var muteReg = new NotificationMuteRegistry(() => muteClock);
+        muteReg.SetSilent("Unigram", TimeSpan.FromMinutes(30));
+        muteReg.SetSnoozed("Zalo", TimeSpan.FromHours(1));
+        muteReg.SetBlockedPermanently("Discord");
+        Assert.Equal(NotificationMuteMode.Silent, muteReg.GetMode("unigram"));
+        Assert.Equal(NotificationMuteMode.Snoozed, muteReg.GetMode("Zalo"));
+        Assert.Equal(NotificationMuteMode.Blocked, muteReg.GetMode("Discord"));
+        Assert.Equal(3, muteReg.GetActiveRulesCount());
+        Assert.Equal(new[] { "Discord" }, muteReg.GetPermanentBlockedApps());
+
+        muteClock = muteClock.AddMinutes(31);
+        Assert.Equal(NotificationMuteMode.Active, muteReg.GetMode("Unigram"));
+        Assert.Equal(NotificationMuteMode.Snoozed, muteReg.GetMode("Zalo"));
+        Assert.Equal(NotificationMuteMode.Blocked, muteReg.GetMode("Discord"));
+
+        int muteChangedCount = 0;
+        muteReg.Changed += () => muteChangedCount++;
+        muteReg.UnmuteAll();
+        Assert.Equal(1, muteChangedCount);
+        Assert.Equal(0, muteReg.GetActiveRulesCount());
+        Assert.Equal(NotificationMuteMode.Active, muteReg.GetMode("Discord"));
+
+        int feedChangedCount = 0;
+        feed.Changed += () => feedChangedCount++;
         feed.Clear();
+        Assert.Equal(1, feedChangedCount);
         Assert.Empty(feed.GetRecent());
+
+        // Per-monitor enable/disable matching (supports any number of monitors)
+        var defaultIslandCfg = DynamicIslandConfig.CreateDefault();
+        Assert.True(defaultIslandCfg.IsMonitorEnabled(@"\\.\DISPLAY1"));
+        Assert.True(defaultIslandCfg.IsMonitorEnabled(@"\\.\DISPLAY2"));
+        Assert.True(defaultIslandCfg.IsMonitorEnabled(@"\\.\DISPLAY3"));
+
+        var secondDisabledCfg = defaultIslandCfg with
+        {
+            DisabledMonitorDeviceNames = new[] { @"\\.\DISPLAY2" }
+        };
+        Assert.True(secondDisabledCfg.IsMonitorEnabled(@"\\.\DISPLAY1"));
+        Assert.False(secondDisabledCfg.IsMonitorEnabled(@"\\.\display2"));
+        Assert.True(secondDisabledCfg.IsMonitorEnabled(@"\\.\DISPLAY3"));
+
+        var masterOffCfg = secondDisabledCfg with { EnableDynamicIsland = false };
+        Assert.False(masterOffCfg.IsMonitorEnabled(@"\\.\DISPLAY1"));
+        Assert.False(masterOffCfg.IsMonitorEnabled(@"\\.\DISPLAY3"));
 
         // Media source friendly formatting & config validation
         Assert.Equal("Spotify", MediaPlaybackSnapshot.FormatSourceAppName("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"));
@@ -280,6 +354,17 @@ public sealed class ProductivityAndRemoteTests : IDisposable
             }
         };
         Assert.False(badIslandCfg.Validate().IsValid);
+
+        // Global popup transparency config normalization & validation
+        var normalizedTransparent = (AppearanceConfig.CreateDefault() with
+        {
+            EnablePopupTransparency = true,
+            PopupOpacityPercent = 10
+        }).Normalize();
+        Assert.True(normalizedTransparent.EnablePopupTransparency);
+        Assert.Equal(AppearanceConfig.MinPopupOpacityPercent, normalizedTransparent.PopupOpacityPercent);
+        Assert.True(normalizedTransparent.Validate().IsValid);
+        Assert.False((AppearanceConfig.CreateDefault() with { PopupOpacityPercent = 10 }).Validate().IsValid);
     }
 
     [Fact]
@@ -1151,5 +1236,166 @@ public sealed class ProductivityAndRemoteTests : IDisposable
         Assert.Equal("Unigram", unigramApp);
         Assert.True(WpnToastPayloadParser.TryParseBadgeValue(System.Text.Encoding.UTF8.GetBytes("<badge value=\"26\"/>"), out int badgeVal));
         Assert.Equal(26, badgeVal);
+
+        // 6. Custom corner popup OCR noise sanitization (avatar CJK artifacts & close button noise)
+        string noisyZaloOcr = """
+            Zalo
+            ì x
+            了. 1、 Nhóm: Đội tuyển quốc gia CMC - T... 工 "
+            全 Nguyễn Anh Dũng: @Lưu Quốc Khải có discord mà
+            1 x
+            """;
+        var cleanLines = WpnToastPayloadParser.CleanCustomPopupOcrLines(noisyZaloOcr, "Zalo");
+        Assert.Equal(2, cleanLines.Count);
+        Assert.StartsWith("Nhóm: Đội tuyển quốc gia CMC", cleanLines[0]);
+        Assert.StartsWith("Nguyễn Anh Dũng: @Lưu Quốc Khải", cleanLines[1]);
+
+        // 7. Split merged title/body cleanly so title sits on top and message body sits underneath
+        var (t1, b1) = WpnToastPayloadParser.SplitDisplayTitleAndBody("InputGuard", "InputGuard sẵn sàng", "Ctrl + Alt + U khóa");
+        Assert.Equal("InputGuard sẵn sàng", t1);
+        Assert.Equal("Ctrl + Alt + U khóa", b1);
+
+        var (t2, b2) = WpnToastPayloadParser.SplitDisplayTitleAndBody("Facebook", "T1 flick nhanh nhat viet namm 在 Văn Minh Quán 说： nếu hiếm quá game nhà tránh lạm phát mà", "");
+        Assert.Equal("T1 flick nhanh nhat viet namm 在 Văn Minh Quán", t2);
+        Assert.Equal("nếu hiếm quá game nhà tránh lạm phát mà", b2);
+
+        var (t3, b3) = WpnToastPayloadParser.SplitDisplayTitleAndBody("Zalo", "Nguyễn Văn A: Chiều nay họp nhé", null);
+        Assert.Equal("Nguyễn Văn A", t3);
+        Assert.Equal("Chiều nay họp nhé", b3);
+
+        var (t4, b4) = WpnToastPayloadParser.SplitDisplayTitleAndBody("Chrome", "https://example.com", null);
+        Assert.Equal("https://example.com", t4);
+        Assert.Equal(string.Empty, b4);
+    }
+
+    [Fact]
+    public void DynamicIslandControlActions_NormalizeHandlesNullInvalidDuplicatesAndEmpty()
+    {
+        // Null falls back to full default list
+        var fromNull = DynamicIslandControlActions.Normalize(null);
+        Assert.Equal(DynamicIslandControlActions.DefaultIds, fromNull);
+
+        // Preserves custom order, deduplicates case-insensitively, drops unknown ids
+        var custom = DynamicIslandControlActions.Normalize(["NOTE", "lock", "invalid_xyz", "note", "Palette", "screenoff"]);
+        Assert.Equal(["note", "lock", "palette", "screenoff"], custom);
+
+        // Explicit empty list stays empty (user chose to hide all quick tiles)
+        var empty = DynamicIslandControlActions.Normalize(Array.Empty<string>());
+        Assert.Empty(empty);
+    }
+
+    [Fact]
+    public void QrCodeMatrixAndDecoder_RoundTripMatrixAndBgra32ImagesIncludingUrlsAndInverted()
+    {
+        // 1. Matrix round-trip across short ASCII, Vietnamese UTF-8, and Version 11+ (>220 bytes)
+        string[] samples =
+        [
+            "https://github.com/openai/codex",
+            "Xin chào Việt Nam! Mã QR hỗ trợ tiếng Việt có dấu 100%.",
+            new string('A', 240) + " — Kiểm tra phiên bản QR lớn"
+        ];
+
+        foreach (string sample in samples)
+        {
+            QrCodeMatrix matrix = QrCodeMatrix.Encode(sample);
+            bool[,] grid = new bool[matrix.Size, matrix.Size];
+            for (int y = 0; y < matrix.Size; y++)
+            {
+                for (int x = 0; x < matrix.Size; x++)
+                {
+                    grid[y, x] = matrix[x, y];
+                }
+            }
+
+            Assert.True(QrCodeDecoder.TryDecodeMatrix(grid, matrix.Size, out string decoded));
+            Assert.Equal(sample, decoded);
+        }
+
+        // 2. Render to synthetic BGRA32 image (normal black-on-white + quiet zone) and decode URL
+        const string urlPayload = "https://inputguard.local/remote?pair=test123";
+        var urlMatrix = QrCodeMatrix.Encode(urlPayload);
+        byte[] normalBgra = RenderTestQrBgra32(urlMatrix, modulePx: 5, quietModules: 4, inverted: false, out int imgW, out int imgH);
+        var normalResults = QrCodeDecoder.DecodeFromBgra32(normalBgra, imgW, imgH, imgW * 4);
+        Assert.Single(normalResults);
+        Assert.Equal(urlPayload, normalResults[0].Text);
+        Assert.True(normalResults[0].IsUrl);
+        Assert.Equal(urlPayload, normalResults[0].ParsedUri!.AbsoluteUri);
+
+        // 3. Inverted dark-mode QR (white modules on dark background) + non-URL text
+        const string textPayload = "WIFI:T:WPA;S:Office5G;P:MatKhau@123;;";
+        var textMatrix = QrCodeMatrix.Encode(textPayload);
+        byte[] invertedBgra = RenderTestQrBgra32(textMatrix, modulePx: 4, quietModules: 4, inverted: true, out int invW, out int invH);
+        var invertedResults = QrCodeDecoder.DecodeFromBgra32(invertedBgra, invW, invH, invW * 4);
+        Assert.Single(invertedResults);
+        Assert.Equal(textPayload, invertedResults[0].Text);
+        Assert.False(invertedResults[0].IsUrl);
+    }
+
+    [Fact]
+    public void ClipboardLinkAnalyzer_ExtractsUrlsAndDetectsSuggestedApps()
+    {
+        var plain = ClipboardLinkAnalyzer.Analyze("Ghi chú bình thường không có liên kết");
+        Assert.False(plain.HasLink);
+        Assert.Null(plain.FirstUri);
+        Assert.Null(plain.SuggestedAppName);
+
+        var withPunctuation = ClipboardLinkAnalyzer.Analyze("Xem tài liệu tại (https://github.com/openai/codex), cảm ơn!");
+        Assert.True(withPunctuation.HasLink);
+        Assert.Equal("https://github.com/openai/codex", withPunctuation.FirstUrl);
+        Assert.Null(withPunctuation.SuggestedAppName);
+
+        var wwwUrl = ClipboardLinkAnalyzer.Analyze("Truy cập www.example.com/docs để xem.");
+        Assert.True(wwwUrl.HasLink);
+        Assert.Equal("https://www.example.com/docs", wwwUrl.FirstUrl);
+
+        var telegram = ClipboardLinkAnalyzer.Analyze("Chat qua https://t.me/openai_dev ngay nhé");
+        Assert.True(telegram.HasLink);
+        Assert.Equal("Telegram", telegram.SuggestedAppName);
+        Assert.Equal("tg://resolve?domain=openai_dev", telegram.SuggestedAppUri);
+
+        var zalo = ClipboardLinkAnalyzer.Analyze("https://zalo.me/0912345678");
+        Assert.True(zalo.HasLink);
+        Assert.Equal("Zalo", zalo.SuggestedAppName);
+        Assert.Contains("Zalo", zalo.SuggestedProcessNames);
+
+        var spotify = ClipboardLinkAnalyzer.Analyze("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC");
+        Assert.True(spotify.HasLink);
+        Assert.Equal("Spotify", spotify.SuggestedAppName);
+        Assert.Equal("spotify:track:4uLU6hMCjMI75M1A2tKUQC", spotify.SuggestedAppUri);
+    }
+
+    private static byte[] RenderTestQrBgra32(
+        QrCodeMatrix matrix,
+        int modulePx,
+        int quietModules,
+        bool inverted,
+        out int width,
+        out int height)
+    {
+        int totalMods = matrix.Size + (quietModules * 2);
+        width = totalMods * modulePx;
+        height = totalMods * modulePx;
+        byte[] bgra = new byte[width * height * 4];
+
+        byte bg = inverted ? (byte)20 : (byte)255;
+        byte fg = inverted ? (byte)245 : (byte)10;
+
+        for (int py = 0; py < height; py++)
+        {
+            int my = (py / modulePx) - quietModules;
+            for (int px = 0; px < width; px++)
+            {
+                int mx = (px / modulePx) - quietModules;
+                bool dark = mx >= 0 && my >= 0 && mx < matrix.Size && my < matrix.Size && matrix[mx, my];
+                byte v = dark ? fg : bg;
+                int off = ((py * width) + px) * 4;
+                bgra[off] = v;
+                bgra[off + 1] = v;
+                bgra[off + 2] = v;
+                bgra[off + 3] = 255;
+            }
+        }
+
+        return bgra;
     }
 }

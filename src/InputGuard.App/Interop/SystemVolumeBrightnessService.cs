@@ -41,6 +41,115 @@ public sealed class SystemVolumeBrightnessService : IDisposable
     [DllImport("ole32.dll")]
     private static extern int PropVariantClear(ref PROPVARIANT pvar);
 
+    [DllImport("ole32.dll")]
+    private static extern int CoSetProxyBlanket(
+        nint pProxy,
+        uint dwAuthnSvc,
+        uint dwAuthzSvc,
+        [MarshalAs(UnmanagedType.LPWStr)] string? pServerPrincName,
+        uint dwAuthnLevel,
+        uint dwImpLevel,
+        nint pAuthInfo,
+        uint dwCapabilities);
+
+    private static void ApplyProxyBlanket<TInterface>(object comObject)
+    {
+        nint ptr = Marshal.GetComInterfaceForObject(comObject, typeof(TInterface));
+        try
+        {
+            // RPC_C_AUTHN_WINNT=10, RPC_C_AUTHZ_NONE=0, RPC_C_AUTHN_LEVEL_CALL=3, RPC_C_IMP_LEVEL_IMPERSONATE=3
+            _ = CoSetProxyBlanket(ptr, 10, 0, null, 3, 3, 0, 0);
+        }
+        finally
+        {
+            Marshal.Release(ptr);
+        }
+    }
+
+    [ComImport]
+    [Guid("DC12A681-737F-11CF-884D-00AA004B2E24")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IWbemClassObject
+    {
+        [PreserveSig] int GetQualifierSet(out nint ppQualSet);
+        [PreserveSig]
+        int Get(
+            [MarshalAs(UnmanagedType.LPWStr)] string wszName,
+            int lFlags,
+            [MarshalAs(UnmanagedType.Struct)] out object pVal,
+            out int pType,
+            out int plFlavor);
+    }
+
+    private static readonly Guid ClsidWbemLocator = new("4590F811-1D3A-11D0-891F-00AA004B2E24");
+
+    [ComImport]
+    [Guid("DC12A687-737F-11CF-884D-00AA004B2E24")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IWbemLocator
+    {
+        [PreserveSig]
+        int ConnectServer(
+            [MarshalAs(UnmanagedType.BStr)] string strNetworkResource,
+            [MarshalAs(UnmanagedType.BStr)] string? strUser,
+            [MarshalAs(UnmanagedType.BStr)] string? strPassword,
+            [MarshalAs(UnmanagedType.BStr)] string? strLocale,
+            int lSecurityFlags,
+            [MarshalAs(UnmanagedType.BStr)] string? strAuthority,
+            nint pCtx,
+            out IWbemServices ppNamespace);
+    }
+
+    [ComImport]
+    [Guid("9556DC99-828C-11CF-A37E-00AA003240C7")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IWbemServices
+    {
+        [PreserveSig] int OpenNamespace(nint strNamespace, int lFlags, nint pCtx, out nint ppWorkingNamespace, out nint ppResult);
+        [PreserveSig] int CancelAsyncCall(nint pSink);
+        [PreserveSig] int QueryObjectSink(int lFlags, out nint ppResponseHandler);
+        [PreserveSig] int GetObject(nint strObjectPath, int lFlags, nint pCtx, out nint ppObject, out nint ppCallResult);
+        [PreserveSig] int GetObjectAsync(nint strObjectPath, int lFlags, nint pCtx, nint pResponseHandler);
+        [PreserveSig] int PutClass(nint pObject, int lFlags, nint pCtx, out nint ppCallResult);
+        [PreserveSig] int PutClassAsync(nint pObject, int lFlags, nint pCtx, nint pResponseHandler);
+        [PreserveSig] int DeleteClass(nint @Class, int lFlags, nint pCtx, out nint ppCallResult);
+        [PreserveSig] int DeleteClassAsync(nint @Class, int lFlags, nint pCtx, nint pResponseHandler);
+        [PreserveSig] int CreateClassEnum(nint strSuperclass, int lFlags, nint pCtx, out nint ppEnum);
+        [PreserveSig] int CreateClassEnumAsync(nint strSuperclass, int lFlags, nint pCtx, nint pResponseHandler);
+        [PreserveSig] int PutInstance(nint pInst, int lFlags, nint pCtx, out nint ppCallResult);
+        [PreserveSig] int PutInstanceAsync(nint pInst, int lFlags, nint pCtx, nint pResponseHandler);
+        [PreserveSig] int DeleteInstance(nint strObjectPath, int lFlags, nint pCtx, out nint ppCallResult);
+        [PreserveSig] int DeleteInstanceAsync(nint strObjectPath, int lFlags, nint pCtx, nint pResponseHandler);
+        [PreserveSig] int CreateInstanceEnum(nint strFilter, int lFlags, nint pCtx, out nint ppEnum);
+        [PreserveSig] int CreateInstanceEnumAsync(nint strFilter, int lFlags, nint pCtx, nint pResponseHandler);
+        [PreserveSig] int ExecQuery(nint strQueryLanguage, nint strQuery, int lFlags, nint pCtx, out nint ppEnum);
+        [PreserveSig] int ExecQueryAsync(nint strQueryLanguage, nint strQuery, int lFlags, nint pCtx, nint pResponseHandler);
+        [PreserveSig]
+        int ExecNotificationQuery(
+            [MarshalAs(UnmanagedType.BStr)] string strQueryLanguage,
+            [MarshalAs(UnmanagedType.BStr)] string strQuery,
+            int lFlags,
+            nint pCtx,
+            out IEnumWbemClassObject ppEnum);
+        [PreserveSig] int ExecNotificationQueryAsync(nint strQueryLanguage, nint strQuery, int lFlags, nint pCtx, nint pResponseHandler);
+        [PreserveSig] int ExecMethod(nint strObjectPath, nint strMethodName, int lFlags, nint pCtx, nint pInParams, out nint ppOutParams, out nint ppCallResult);
+        [PreserveSig] int ExecMethodAsync(nint strObjectPath, nint strMethodName, int lFlags, nint pCtx, nint pInParams, nint pResponseHandler);
+    }
+
+    [ComImport]
+    [Guid("027947E1-D731-11CE-A357-000000000001")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IEnumWbemClassObject
+    {
+        [PreserveSig] int Reset();
+        [PreserveSig]
+        int Next(
+            int lTimeout,
+            uint uCount,
+            [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] nint[] apObjects,
+            out uint puReturned);
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private readonly struct PROPERTYKEY(Guid fmtid, uint pid)
     {
@@ -197,6 +306,9 @@ public sealed class SystemVolumeBrightnessService : IDisposable
     private volatile bool _brightnessSupported;
     private long _ignorePowerBroadcastUntilTickMs;
     private bool _initialPowerBroadcastSeen;
+    private int _lastNotifiedBrightness = -1;
+    private long _lastNotifiedBrightnessTickMs;
+    private CancellationTokenSource? _wmiBrightnessCts;
 
     /// <summary>
     /// Fired when volume or mute changes (second bool = true if initiated externally via hardware keys / Windows).
@@ -778,6 +890,179 @@ public sealed class SystemVolumeBrightnessService : IDisposable
 
         Guid guid = GuidDevicePowerVideoBrightness;
         _brightnessPowerRegHandle = NativeMethods.RegisterPowerSettingNotification(_powerSinkHwnd.Handle, ref guid, 0);
+
+        StartWmiBrightnessWatcher();
+    }
+
+    private void StartWmiBrightnessWatcher()
+    {
+        if (_wmiBrightnessCts is not null)
+        {
+            return;
+        }
+
+        _wmiBrightnessCts = new CancellationTokenSource();
+        CancellationToken token = _wmiBrightnessCts.Token;
+
+        var watcherThread = new Thread(() => RunWmiBrightnessWatcherLoop(token))
+        {
+            IsBackground = true,
+            Name = "InputGuardWmiBrightnessWatcher"
+        };
+        watcherThread.SetApartmentState(ApartmentState.MTA);
+        watcherThread.Start();
+    }
+
+    private void RunWmiBrightnessWatcherLoop(CancellationToken token)
+    {
+        try
+        {
+            Type? locType = Type.GetTypeFromCLSID(ClsidWbemLocator);
+            if (locType is null || Activator.CreateInstance(locType) is not IWbemLocator locator)
+            {
+                return;
+            }
+
+            try
+            {
+                if (locator.ConnectServer(@"ROOT\WMI", null, null, null, 0, null, 0, out IWbemServices services) != 0 || services is null)
+                {
+                    return;
+                }
+
+                try
+                {
+                    ApplyProxyBlanket<IWbemServices>(services);
+
+                    // WBEM_FLAG_FORWARD_ONLY (0x20) | WBEM_FLAG_RETURN_IMMEDIATELY (0x10)
+                    if (services.ExecNotificationQuery(
+                        "WQL",
+                        "SELECT * FROM WmiMonitorBrightnessEvent",
+                        0x30,
+                        0,
+                        out IEnumWbemClassObject enumObj) != 0 || enumObj is null)
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        ApplyProxyBlanket<IEnumWbemClassObject>(enumObj);
+                        nint[] objs = new nint[1];
+
+                        while (!token.IsCancellationRequested)
+                        {
+                            objs[0] = 0;
+                            int hr = enumObj.Next(1000, 1, objs, out uint returned);
+                            int? eventBrightness = null;
+                            if (objs[0] != 0)
+                            {
+                                try
+                                {
+                                    eventBrightness = TryExtractEventBrightness(objs[0]);
+                                }
+                                finally
+                                {
+                                    Marshal.Release(objs[0]);
+                                    objs[0] = 0;
+                                }
+                            }
+
+                            if (token.IsCancellationRequested)
+                            {
+                                break;
+                            }
+
+                            // WBEM_S_TIMEDOUT = 0x40004
+                            if (hr == 0 && returned > 0)
+                            {
+                                if (eventBrightness is int b)
+                                {
+                                    NotifyBrightnessObserved(b);
+                                }
+                                else if (TryReadLcdBrightness(out byte val))
+                                {
+                                    NotifyBrightnessObserved(val);
+                                }
+                            }
+                            else if (hr < 0)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        Marshal.ReleaseComObject(enumObj);
+                    }
+                }
+                finally
+                {
+                    Marshal.ReleaseComObject(services);
+                }
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(locator);
+            }
+        }
+        catch
+        {
+            // Non-fatal: some desktop displays have no WMI brightness node
+        }
+    }
+
+    private static int? TryExtractEventBrightness(nint wbemClassObjectPtr)
+    {
+        if (wbemClassObjectPtr == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            object unk = Marshal.GetObjectForIUnknown(wbemClassObjectPtr);
+            try
+            {
+                if (unk is IWbemClassObject wbemObj
+                    && wbemObj.Get("Brightness", 0, out object valObj, out _, out _) == 0
+                    && valObj is not null)
+                {
+                    return Math.Clamp(Convert.ToInt32(valObj), 0, 100);
+                }
+            }
+            finally
+            {
+                if (Marshal.IsComObject(unk))
+                {
+                    Marshal.ReleaseComObject(unk);
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to LCD IOCTL read cleanly
+        }
+
+        return null;
+    }
+
+    private void NotifyBrightnessObserved(int rawPercent)
+    {
+        int val = Math.Clamp(rawPercent, 0, 100);
+        _cachedBrightnessPercent = val;
+        _brightnessSupported = true;
+
+        bool isExternal = Environment.TickCount64 > Interlocked.Read(ref _ignorePowerBroadcastUntilTickMs);
+        long nowTick = Environment.TickCount64;
+        if (_lastNotifiedBrightness == val && (nowTick - _lastNotifiedBrightnessTickMs) < 120)
+        {
+            return;
+        }
+
+        _lastNotifiedBrightness = val;
+        _lastNotifiedBrightnessTickMs = nowTick;
+        BrightnessChanged?.Invoke(new BrightnessStateSnapshot(val, true), isExternal);
     }
 
     private nint PowerWndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
@@ -792,20 +1077,21 @@ public sealed class SystemVolumeBrightnessService : IDisposable
                 int dataLen = Marshal.ReadInt32(lParam, 16);
                 if (dataLen >= 1)
                 {
-                    int val = Math.Clamp((int)Marshal.ReadByte(lParam, 20), 0, 100);
-                    _cachedBrightnessPercent = val;
-                    _brightnessSupported = true;
+                    int val = dataLen >= 4
+                        ? Math.Clamp(Marshal.ReadInt32(lParam, 20), 0, 100)
+                        : Math.Clamp((int)Marshal.ReadByte(lParam, 20), 0, 100);
 
                     // Windows fires an initial WM_POWERBROADCAST immediately upon RegisterPowerSettingNotification;
                     // absorb that initial registration echo so the HUD doesn't pop up on startup.
                     if (!_initialPowerBroadcastSeen)
                     {
                         _initialPowerBroadcastSeen = true;
+                        _cachedBrightnessPercent = val;
+                        _brightnessSupported = true;
                         return 0;
                     }
 
-                    bool isExternal = Environment.TickCount64 > Interlocked.Read(ref _ignorePowerBroadcastUntilTickMs);
-                    BrightnessChanged?.Invoke(new BrightnessStateSnapshot(val, true), isExternal);
+                    NotifyBrightnessObserved(val);
                 }
             }
         }
@@ -837,7 +1123,19 @@ public sealed class SystemVolumeBrightnessService : IDisposable
                 return false;
             }
 
-            level = info.ucDisplayPolicy == 1 ? info.ucACBrightness : info.ucDCBrightness;
+            if (info.ucDisplayPolicy == 1)
+            {
+                level = info.ucACBrightness;
+            }
+            else if (info.ucDisplayPolicy == 2)
+            {
+                level = info.ucDCBrightness;
+            }
+            else
+            {
+                bool onAc = NativeMethods.GetSystemPowerStatus(out var st) && st.ACLineStatus == 1;
+                level = onAc ? info.ucACBrightness : info.ucDCBrightness;
+            }
             return true;
         }
         finally
@@ -909,6 +1207,10 @@ public sealed class SystemVolumeBrightnessService : IDisposable
 
     public void Dispose()
     {
+        _wmiBrightnessCts?.Cancel();
+        _wmiBrightnessCts?.Dispose();
+        _wmiBrightnessCts = null;
+
         ReleaseAudioEndpoint();
         ReleaseMicEndpoint();
 

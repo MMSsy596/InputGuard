@@ -4,7 +4,7 @@
         Title="Mở khóa InputGuard"
         Width="408"
         SizeToContent="Height"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="Manual"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"

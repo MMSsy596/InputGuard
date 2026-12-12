@@ -6,7 +6,7 @@
         Height="560"
         MinWidth="560"
         MinHeight="380"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="Manual"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"

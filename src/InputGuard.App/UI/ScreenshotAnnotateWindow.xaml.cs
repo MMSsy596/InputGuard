@@ -59,18 +59,20 @@ public partial class ScreenshotAnnotateWindow : Window
 
         RefreshImageFromWorkingBitmap();
 
-        // Fit window comfortably on primary work area
-        Rect work = SystemParameters.WorkArea;
-        Width = Math.Clamp((captured.Width * 0.85) + 80, 580, work.Width * 0.86);
-        Height = Math.Clamp((captured.Height * 0.85) + 140, 400, work.Height * 0.86);
-        Left = work.Left + ((work.Width - Width) / 2.0);
-        Top = work.Top + ((work.Height - Height) / 2.0);
+        // Fit window comfortably on the active monitor's work area
+        var activeMon = NativeMethods.GetActiveDisplayMonitor();
+        double workWidth = activeMon?.WorkWidthDip ?? SystemParameters.WorkArea.Width;
+        double workHeight = activeMon?.WorkHeightDip ?? SystemParameters.WorkArea.Height;
+        Width = Math.Clamp((captured.Width * 0.85) + 80, 580, workWidth * 0.86);
+        Height = Math.Clamp((captured.Height * 0.85) + 140, 400, workHeight * 0.86);
+        WindowMotionHelper.PositionOnActiveMonitor(this, verticalRatio: 0.5);
 
         if (!IsVisible)
         {
             Show();
         }
 
+        WindowMotionHelper.PositionOnActiveMonitor(this, verticalRatio: 0.5);
         ApplyGlass();
         WindowMotionHelper.PlayEntranceBloom(this, AnnotateCardScale, fromScale: 0.94, durationMs: 175);
         Activate();

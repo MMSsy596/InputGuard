@@ -44,7 +44,9 @@ public sealed class ProductivityHubCoordinator : IDisposable
     private readonly LightweightTelemetrySampler _telemetrySampler = new();
 
     // On-demand lazy UI windows (null until actually needed -> saves ~80-120 MB RAM in background)
-    private DynamicIslandWindow? _dynamicIslandWindow;
+    private readonly List<DynamicIslandWindow> _dynamicIslandWindows = new();
+    private readonly List<ClipboardQuickActionWindow> _clipboardActionWindows = new();
+    private readonly NotificationMuteRegistry _sharedMuteRegistry = new();
     private DesktopWidgetWindow? _desktopWidgetWindow;
     private StickyNoteWindow? _stickyNoteWindow;
     private ClipboardHubWindow? _clipboardHubWindow;
@@ -54,12 +56,18 @@ public sealed class ProductivityHubCoordinator : IDisposable
     private PrivacyCurtainWindow? _privacyCurtainWindow;
     private NightLightWindow? _nightLightWindow;
     private CommandPaletteWindow? _commandPaletteWindow;
+    private MediaControlPopupWindow? _mediaControlPopupWindow;
+    private QrToolWindow? _qrToolWindow;
 
     private readonly DispatcherTimer _pomodoroTimer;
+    private readonly DispatcherTimer _alarmRingTimer;
     private readonly DispatcherTimer _smartAutomationTimer;
     private readonly DispatcherTimer _widgetTelemetryTimer;
     private DateTimeOffset? _pomodoroEndsAtUtc;
     private string _activeTimerLabel = "Pomodoro";
+    private DateTimeOffset? _alarmAutoStopUtc;
+    private string? _ringingAlarmLabel;
+    private int _alarmTickCounter;
     private nint _captureTargetWindowBeforeOverlay;
     private bool _mutedByPrivacyCurtain;
     private bool _manualNightFilterActive;
@@ -112,11 +120,13 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
         _mediaService = new GlobalMediaSessionService();
         _notificationFeed = new NotificationFeedBuffer(maxItems: 15);
+        _sharedMuteRegistry.LoadPermanentBlockedApps(_coordinator.CurrentConfig.Productivity.Island.MutedNotificationApps);
         _notificationListener = new UserNotificationListenerService(_notificationFeed);
         _customPopupInterceptor = new CustomAppPopupInterceptor(_notificationFeed, _ocrService);
         _powerNetService = new PowerAndNetworkAlertService();
 
         WireServiceAlertEvents();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
         _remoteServer = new LanRemoteServerService(
             _coordinator,
@@ -130,6 +140,9 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
         _pomodoroTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _pomodoroTimer.Tick += OnPomodoroTick;
+
+        _alarmRingTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _alarmRingTimer.Tick += OnAlarmRingTick;
 
         // Ultra-low-frequency 5-second automation tick (runs ONLY when Auto-Lock Idle or Night Schedule is enabled)
         _smartAutomationTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -150,7 +163,7 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
     public SystemVolumeBrightnessService VolumeBrightness => _volBrightService;
 
-    public DynamicIslandWindow IslandWindow => EnsureIslandWindow();
+    public DynamicIslandWindow? IslandWindow => GetActiveMonitorIslandWindow();
 
     public async Task InitializeAsyncServices()
     {
@@ -164,38 +177,189 @@ public sealed class ProductivityHubCoordinator : IDisposable
         await _mediaService.InitializeAsync();
     }
 
-    // ==================== LAZY WINDOW FACTORIES ====================
+    public void ExpandIslandOnActiveMonitor() => GetActiveMonitorIslandWindow()?.ExpandControlDeck();
 
-    private DynamicIslandWindow EnsureIslandWindow()
+    public void TransitionAllIslandsToRestingState(bool animatePop = false)
     {
-        if (_dynamicIslandWindow is not null)
+        DynamicIslandConfig cfg = _coordinator.CurrentConfig.Productivity.Island;
+        if (!cfg.EnableDynamicIsland)
         {
-            return _dynamicIslandWindow;
+            foreach (var win in _dynamicIslandWindows)
+            {
+                win.TransitionToRestingState(animatePop: false);
+            }
+            return;
         }
 
-        var win = new DynamicIslandWindow(
-            _coordinator,
-            _volBrightService,
-            _mediaService,
-            _notificationFeed,
-            _dropShelf);
+        foreach (var win in EnsureIslandWindows())
+        {
+            win.TransitionToRestingState(animatePop);
+        }
+    }
 
-        win.UnlockPromptRequestedWhenLocked += () => _unlockPromptWhenLockedCallback();
-        win.OpenPaletteRequested += OpenCommandPalette;
-        win.OpenClipboardRequested += () => OpenClipboardHub(false);
-        win.StartScreenshotAnnotateRequested += BeginScreenshotAnnotateCapture;
-        win.StartOcrRequested += BeginScreenOcrCapture;
-        win.StartColorPickerRequested += BeginColorPickerCapture;
-        win.TogglePrivacyCurtainRequested += TogglePrivacyCurtain;
-        win.ToggleNightFilterRequested += ToggleNightWarmFilter;
-        win.ToggleKeepAwakeRequested += ToggleKeepAwake;
-        win.TogglePomodoroRequested += TogglePomodoroTimer;
-        win.ToggleMicMuteRequested += ToggleMicrophoneMute;
-        win.CycleAudioOutputRequested += CycleAudioOutputDevice;
-        win.QuickLockRequested += async () => await _lockNowCallback();
+    public bool TryShowBriefToastOnAllIslands(
+        string title,
+        string? body = null,
+        string icon = "✨",
+        int durationMs = 2100,
+        bool recordInFeed = true)
+    {
+        var islands = EnsureIslandWindows();
+        if (islands.Count == 0)
+        {
+            return false;
+        }
 
-        _dynamicIslandWindow = win;
-        return win;
+        for (int i = 0; i < islands.Count; i++)
+        {
+            islands[i].ShowBriefToast(title, body, icon, durationMs, recordInFeed: recordInFeed && i == 0);
+        }
+
+        return true;
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            TransitionAllIslandsToRestingState(animatePop: false);
+        });
+    }
+
+    private DynamicIslandWindow? GetActiveMonitorIslandWindow()
+    {
+        var islands = EnsureIslandWindows();
+        if (islands.Count == 0)
+        {
+            return null;
+        }
+
+        nint cursorMonitor = NativeMethods.GetMonitorHandleAtCursor();
+        if (cursorMonitor != 0)
+        {
+            foreach (var win in islands)
+            {
+                if (win.TargetMonitorHandle == cursorMonitor)
+                {
+                    return win;
+                }
+            }
+        }
+
+        return islands[0];
+    }
+
+    // ==================== LAZY WINDOW FACTORIES ====================
+
+    private IReadOnlyList<DynamicIslandWindow> EnsureIslandWindows()
+    {
+        DynamicIslandConfig islandCfg = _coordinator.CurrentConfig.Productivity.Island;
+        if (!islandCfg.EnableDynamicIsland)
+        {
+            foreach (var existing in _dynamicIslandWindows.ToList())
+            {
+                existing.Close();
+            }
+            _dynamicIslandWindows.Clear();
+            return Array.Empty<DynamicIslandWindow>();
+        }
+
+        var allMonitors = NativeMethods.GetAllDisplayMonitors();
+        var enabledMonitors = allMonitors.Where(m => islandCfg.IsMonitorEnabled(m.DeviceName)).ToList();
+        var enabledDevices = enabledMonitors.Select(m => m.DeviceName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        for (int i = _dynamicIslandWindows.Count - 1; i >= 0; i--)
+        {
+            var win = _dynamicIslandWindows[i];
+            if (!enabledDevices.Contains(win.TargetMonitorDeviceName))
+            {
+                _dynamicIslandWindows.RemoveAt(i);
+                win.Close();
+            }
+        }
+
+        bool nightVisible = _nightLightWindow is { IsVisible: true };
+        string? pomoText = FormatCurrentPomodoroBadge();
+        SystemHealthSnapshot? telemetry = null;
+
+        foreach (var mon in enabledMonitors)
+        {
+            var existing = _dynamicIslandWindows.FirstOrDefault(w =>
+                string.Equals(w.TargetMonitorDeviceName, mon.DeviceName, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                existing.UpdateTargetMonitor(mon);
+                continue;
+            }
+
+            var win = new DynamicIslandWindow(
+                _coordinator,
+                _volBrightService,
+                _mediaService,
+                _notificationFeed,
+                _dropShelf,
+                _sharedMuteRegistry,
+                mon);
+
+            win.UnlockPromptRequestedWhenLocked += () => _unlockPromptWhenLockedCallback();
+            win.AlarmDismissRequested += DismissActiveTimerAlarm;
+            win.AlarmSnoozeRequested += SnoozeActiveTimerAlarm;
+            win.OpenPaletteRequested += OpenCommandPalette;
+            win.OpenClipboardRequested += () => OpenClipboardHub(false);
+            win.StartScreenshotAnnotateRequested += BeginScreenshotAnnotateCapture;
+            win.StartOcrRequested += BeginScreenOcrCapture;
+            win.StartQrScanRequested += BeginQrScreenScan;
+            win.OpenQrGeneratorRequested += () => OpenQrGenerator();
+            win.StartColorPickerRequested += BeginColorPickerCapture;
+            win.TogglePrivacyCurtainRequested += TogglePrivacyCurtain;
+            win.ToggleNightFilterRequested += ToggleNightWarmFilter;
+            win.ToggleKeepAwakeRequested += ToggleKeepAwake;
+            win.TogglePomodoroRequested += TogglePomodoroTimer;
+            win.ToggleMicMuteRequested += ToggleMicrophoneMute;
+            win.CycleAudioOutputRequested += CycleAudioOutputDevice;
+            win.OpenMediaPopupRequested += OpenMediaControlPopup;
+            win.ToggleStickyNoteRequested += () => _ = ToggleStickyNoteAsync();
+            win.ToggleDesktopWidgetRequested += () => _ = ToggleDesktopWidgetAsync();
+            win.ToggleActiveWindowPinRequested += () => ToggleActiveWindowTopmost();
+            win.TurnOffMonitorRequested += () => _ = WindowUtilityService.TurnOffMonitorsDelayedAsync();
+            win.OpenSettingsRequested += () => _ = _openSettingsCallback();
+            win.ControlCenterActionsUpdated += () =>
+            {
+                foreach (var other in _dynamicIslandWindows)
+                {
+                    if (!ReferenceEquals(other, win))
+                    {
+                        other.RebuildQuickActionsUi();
+                    }
+                }
+            };
+            win.QuickLockRequested += async () => await _lockNowCallback();
+
+            _dynamicIslandWindows.Add(win);
+
+            // Sync initial shared state immediately onto newly created monitor clone
+            win.RefreshMicStatusUi();
+            win.UpdateExternalBadges(_windowUtility.IsKeepAwakeActive, nightVisible, pomoText);
+            if (_mediaService.CurrentSnapshot.HasActiveSession)
+            {
+                win.RefreshMediaUi(_mediaService.CurrentSnapshot, null);
+            }
+
+            telemetry ??= _telemetrySampler.Sample();
+            win.UpdateIdleWidgetTelemetry(telemetry.Value);
+
+            if (_alarmAutoStopUtc is { } alarmEndUtc)
+            {
+                TimeSpan remain = alarmEndUtc - DateTimeOffset.UtcNow;
+                if (remain > TimeSpan.Zero)
+                {
+                    int snoozeMins = Math.Clamp(_coordinator.CurrentConfig.Productivity.TimerAlarmSnoozeMinutes, 1, 60);
+                    win.ShowAlarmAlert(_ringingAlarmLabel ?? _activeTimerLabel, snoozeMins, remain, pulseVisual: false);
+                }
+            }
+        }
+
+        return _dynamicIslandWindows;
     }
 
     private StickyNoteWindow EnsureStickyNoteWindow()
@@ -235,8 +399,40 @@ public sealed class ProductivityHubCoordinator : IDisposable
     private ClipboardHubWindow EnsureClipboardHubWindow() =>
         _clipboardHubWindow ??= new ClipboardHubWindow(_clipboardHistory, _clipboardMonitor);
 
+    private MediaControlPopupWindow EnsureMediaControlPopupWindow()
+    {
+        if (_mediaControlPopupWindow is not null)
+        {
+            return _mediaControlPopupWindow;
+        }
+
+        var win = new MediaControlPopupWindow(_mediaService, _volBrightService);
+        win.AudioOutputDeviceChanged += () =>
+        {
+            foreach (var island in _dynamicIslandWindows)
+            {
+                island.RefreshAudioOutputButtonBadge();
+            }
+        };
+        _mediaControlPopupWindow = win;
+        return win;
+    }
+
     private OcrResultWindow EnsureOcrResultWindow() =>
         _ocrResultWindow ??= new OcrResultWindow(_clipboardMonitor, _ocrService);
+
+    private QrToolWindow EnsureQrToolWindow()
+    {
+        if (_qrToolWindow is not null)
+        {
+            return _qrToolWindow;
+        }
+
+        var win = new QrToolWindow(_clipboardMonitor);
+        win.ScanScreenRequested += BeginQrScreenScan;
+        _qrToolWindow = win;
+        return win;
+    }
 
     private ScreenCaptureOverlayWindow EnsureCaptureOverlayWindow()
     {
@@ -247,6 +443,7 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
         var win = new ScreenCaptureOverlayWindow();
         win.OcrRegionCaptured += OnOcrRegionCaptured;
+        win.QrRegionCaptured += OnQrRegionCaptured;
         win.AnnotateRegionCaptured += OnAnnotateRegionCaptured;
         win.ColorPicked += OnColorPicked;
         win.IsVisibleChanged += (_, _) =>
@@ -314,7 +511,15 @@ public sealed class ProductivityHubCoordinator : IDisposable
         {
             if (isExternal && _coordinator.CurrentConfig.Productivity.Island.EnableDynamicIsland)
             {
-                EnsureIslandWindow().ShowVolumeHud(snap);
+                foreach (var island in EnsureIslandWindows())
+                {
+                    island.ShowVolumeHud(snap);
+                }
+            }
+
+            if (_mediaControlPopupWindow is { IsVisible: true })
+            {
+                _mediaControlPopupWindow.RefreshVolumeAndMic(snap, _volBrightService.CurrentMic);
             }
         });
 
@@ -322,30 +527,51 @@ public sealed class ProductivityHubCoordinator : IDisposable
         {
             if (isExternal && _coordinator.CurrentConfig.Productivity.Island.EnableDynamicIsland)
             {
-                EnsureIslandWindow().ShowBrightnessHud(snap);
+                foreach (var island in EnsureIslandWindows())
+                {
+                    island.ShowBrightnessHud(snap);
+                }
             }
         });
 
-        _volBrightService.MicStateChanged += _ => disp.BeginInvoke(() =>
+        _volBrightService.MicStateChanged += mic => disp.BeginInvoke(() =>
         {
-            _dynamicIslandWindow?.RefreshMicStatusUi();
+            foreach (var island in _dynamicIslandWindows)
+            {
+                island.RefreshMicStatusUi();
+            }
+
+            if (_mediaControlPopupWindow is { IsVisible: true })
+            {
+                _mediaControlPopupWindow.RefreshVolumeAndMic(_volBrightService.CurrentVolume, mic);
+            }
         });
 
         _mediaService.MediaChanged += (snap, art) => disp.BeginInvoke(() =>
         {
-            if (_coordinator.CurrentConfig.Productivity.Island.EnableDynamicIsland || _dynamicIslandWindow is not null)
+            if (_coordinator.CurrentConfig.Productivity.Island.EnableDynamicIsland || _dynamicIslandWindows.Count > 0)
             {
-                EnsureIslandWindow().RefreshMediaUi(snap, art);
+                foreach (var island in EnsureIslandWindows())
+                {
+                    island.RefreshMediaUi(snap, art);
+                }
             }
 
             _desktopWidgetWindow?.RefreshMedia(snap, art);
+            if (_mediaControlPopupWindow is { IsVisible: true })
+            {
+                _mediaControlPopupWindow.RefreshMediaSnapshot(snap, art);
+            }
         });
 
         _notificationListener.NotificationReceived += item => disp.BeginInvoke(() =>
         {
             if (_coordinator.CurrentConfig.Productivity.Island is { EnableDynamicIsland: true, InterceptSystemNotifications: true })
             {
-                EnsureIslandWindow().ShowNotificationItem(item);
+                foreach (var island in EnsureIslandWindows())
+                {
+                    island.ShowNotificationItem(item);
+                }
             }
         });
 
@@ -353,7 +579,26 @@ public sealed class ProductivityHubCoordinator : IDisposable
         {
             if (_coordinator.CurrentConfig.Productivity.Island is { EnableDynamicIsland: true, InterceptSystemNotifications: true })
             {
-                EnsureIslandWindow().ShowNotificationItem(item);
+                foreach (var island in EnsureIslandWindows())
+                {
+                    island.ShowNotificationItem(item);
+                }
+            }
+        });
+
+        _powerNetService.PowerSummaryChanged += power => disp.BeginInvoke(() =>
+        {
+            foreach (var island in _dynamicIslandWindows)
+            {
+                island.RefreshPowerAndNetworkHeader(powerOverride: power);
+            }
+        });
+
+        _powerNetService.NetworkSummaryChanged += net => disp.BeginInvoke(() =>
+        {
+            foreach (var island in _dynamicIslandWindows)
+            {
+                island.RefreshPowerAndNetworkHeader(networkOverride: net);
             }
         });
 
@@ -364,6 +609,67 @@ public sealed class ProductivityHubCoordinator : IDisposable
                 ShowAppToast(title, body, icon, 3000);
             }
         });
+
+        _clipboardMonitor.ExternalTextCopied += copiedText => disp.BeginInvoke(() =>
+        {
+            ShowClipboardQuickActionsOnAllMonitors(copiedText);
+        });
+    }
+
+    private void ShowClipboardQuickActionsOnAllMonitors(string copiedText)
+    {
+        if (_coordinator.IsLocked || string.IsNullOrWhiteSpace(copiedText))
+        {
+            return;
+        }
+
+        var monitors = NativeMethods.GetAllDisplayMonitors();
+        var activeDevices = monitors.Select(m => m.DeviceName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        for (int i = _clipboardActionWindows.Count - 1; i >= 0; i--)
+        {
+            var win = _clipboardActionWindows[i];
+            if (!activeDevices.Contains(win.TargetMonitorDeviceName))
+            {
+                _clipboardActionWindows.RemoveAt(i);
+                win.Close();
+            }
+        }
+
+        foreach (var mon in monitors)
+        {
+            var existing = _clipboardActionWindows.FirstOrDefault(w =>
+                string.Equals(w.TargetMonitorDeviceName, mon.DeviceName, StringComparison.OrdinalIgnoreCase));
+            if (existing is null)
+            {
+                existing = new ClipboardQuickActionWindow(_clipboardMonitor, mon);
+                existing.EditingStarted += activeEditor =>
+                {
+                    foreach (var other in _clipboardActionWindows)
+                    {
+                        if (!ReferenceEquals(other, activeEditor))
+                        {
+                            other.HideImmediately();
+                        }
+                    }
+                };
+                existing.DismissAllRequested += () =>
+                {
+                    foreach (var win in _clipboardActionWindows)
+                    {
+                        win.DismissAnimated();
+                    }
+                };
+                existing.SavedToastRequested += msg => ShowAppToast("Clipboard", msg, "📋", 1800);
+                _clipboardActionWindows.Add(existing);
+            }
+            else
+            {
+                existing.UpdateTargetMonitor(mon);
+            }
+
+            existing.PresentCopiedText(copiedText);
+        }
     }
 
     public void HandleVolumeUpOverride() => _volBrightService.AdjustVolumeDelta(+2, triggerHud: true);
@@ -386,7 +692,10 @@ public sealed class ProductivityHubCoordinator : IDisposable
             return;
         }
 
-        _dynamicIslandWindow?.RefreshMicStatusUi();
+        foreach (var island in _dynamicIslandWindows)
+        {
+            island.RefreshMicStatusUi();
+        }
         ShowAppToast(
             mic.IsMuted ? "Đã TẮT tiếng Microphone" : "Đã BẬT lại Microphone",
             mic.IsMuted ? "Đèn báo 🎙️✕ đang hiện trên Dynamic Island" : "Microphone đang thu âm bình thường",
@@ -402,7 +711,10 @@ public sealed class ProductivityHubCoordinator : IDisposable
         }
 
         var (switched, msg, _) = _volBrightService.CycleNextPlaybackEndpoint();
-        _dynamicIslandWindow?.RefreshAudioOutputButtonBadge();
+        foreach (var island in _dynamicIslandWindows)
+        {
+            island.RefreshAudioOutputButtonBadge();
+        }
         ShowAppToast(
             switched ? "Đã chuyển đầu ra âm thanh" : "Thiết bị âm thanh",
             msg,
@@ -519,11 +831,7 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
     public void ShowAppToast(string title, string? body = null, string icon = "✨", int durationMs = 2100)
     {
-        if (_coordinator.CurrentConfig.Productivity.Island.EnableDynamicIsland)
-        {
-            EnsureIslandWindow().ShowBriefToast(title, body, icon, durationMs);
-        }
-        else
+        if (!TryShowBriefToastOnAllIslands(title, body, icon, durationMs, recordInFeed: true))
         {
             string combined = string.IsNullOrWhiteSpace(body) ? title : $"{title} • {body}";
             _fallbackToastFactory().ShowBriefUnlockAnimation(combined, durationMs);
@@ -554,11 +862,12 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
         if (_coordinator.IsLocked)
         {
+            StopTimerAlarm(restoreResting: false);
             _widgetTelemetryTimer.Stop();
             HideAllProductivityOverlays();
-            if (prod.Island.EnableDynamicIsland || _dynamicIslandWindow is not null)
+            if (prod.Island.EnableDynamicIsland || _dynamicIslandWindows.Count > 0)
             {
-                EnsureIslandWindow().TransitionToRestingState(animatePop: false);
+                TransitionAllIslandsToRestingState(animatePop: false);
             }
             return;
         }
@@ -583,11 +892,18 @@ public sealed class ProductivityHubCoordinator : IDisposable
         if (prod.Island.EnableDynamicIsland)
         {
             RefreshIslandBadges();
-            EnsureIslandWindow().TransitionToRestingState(animatePop: false);
+            if (_alarmAutoStopUtc is not null)
+            {
+                BroadcastAlarmAlert(pulseVisual: false);
+            }
+            else
+            {
+                TransitionAllIslandsToRestingState(animatePop: false);
+            }
         }
-        else if (_dynamicIslandWindow is not null)
+        else if (_dynamicIslandWindows.Count > 0)
         {
-            _dynamicIslandWindow.TransitionToRestingState(animatePop: false);
+            TransitionAllIslandsToRestingState(animatePop: false);
         }
     }
 
@@ -625,7 +941,10 @@ public sealed class ProductivityHubCoordinator : IDisposable
         if (_coordinator.IsLocked) return;
 
         SystemHealthSnapshot snap = _telemetrySampler.Sample();
-        _dynamicIslandWindow?.UpdateIdleWidgetTelemetry(snap);
+        foreach (var island in _dynamicIslandWindows)
+        {
+            island.UpdateIdleWidgetTelemetry(snap);
+        }
         if (_desktopWidgetWindow is { IsVisible: true })
         {
             _desktopWidgetWindow.RefreshClockText(FormatCurrentPomodoroBadge());
@@ -750,8 +1069,32 @@ public sealed class ProductivityHubCoordinator : IDisposable
         if (_annotateWindow is { IsVisible: true }) WindowMotionHelper.HideImmediatelyCancellingMotion(_annotateWindow);
         if (_ocrResultWindow is { IsVisible: true }) WindowMotionHelper.HideImmediatelyCancellingMotion(_ocrResultWindow);
         if (_privacyCurtainWindow is { IsVisible: true }) _privacyCurtainWindow.HideCurtain(immediate: true);
+        if (_mediaControlPopupWindow is { IsVisible: true })
+        {
+            _mediaControlPopupWindow.StopTimers();
+            WindowMotionHelper.HideImmediatelyCancellingMotion(_mediaControlPopupWindow);
+        }
+        if (_qrToolWindow is { IsVisible: true }) WindowMotionHelper.HideImmediatelyCancellingMotion(_qrToolWindow);
+        foreach (var clipWin in _clipboardActionWindows)
+        {
+            clipWin.HideImmediately();
+        }
         _desktopWidgetWindow?.HideWidget();
         _stickyNoteWindow?.HideTemporarilyForLock();
+    }
+
+    public void OpenMediaControlPopup()
+    {
+        if (_coordinator.IsLocked) return;
+
+        var popup = EnsureMediaControlPopupWindow();
+        if (popup.IsVisible)
+        {
+            popup.DismissAnimated();
+            return;
+        }
+
+        popup.PresentPopup();
     }
 
     public void OpenCommandPalette()
@@ -806,6 +1149,27 @@ public sealed class ProductivityHubCoordinator : IDisposable
         {
             ShowAppToast("Không thể chụp màn hình lúc này", null, "⚠️", 1800);
         }
+    }
+
+    public void BeginQrScreenScan()
+    {
+        if (_coordinator.IsLocked) return;
+
+        if (_commandPaletteWindow is { IsVisible: true }) _commandPaletteWindow.Hide();
+        if (_qrToolWindow is { IsVisible: true }) _qrToolWindow.Hide();
+
+        if (!EnsureCaptureOverlayWindow().BeginCapture(CaptureOverlayMode.QrScan))
+        {
+            ShowAppToast("Không thể mở quét mã QR lúc này", null, "⚠️", 1800);
+        }
+    }
+
+    public void OpenQrGenerator(string? initialText = null)
+    {
+        if (_coordinator.IsLocked) return;
+        if (_commandPaletteWindow is { IsVisible: true }) _commandPaletteWindow.Hide();
+
+        EnsureQrToolWindow().PresentGenerator(initialText);
     }
 
     public void BeginColorPickerCapture()
@@ -973,6 +1337,7 @@ public sealed class ProductivityHubCoordinator : IDisposable
             return;
         }
 
+        StopTimerAlarm(restoreResting: false);
         _activeTimerLabel = string.IsNullOrWhiteSpace(label) ? "Hẹn giờ" : label.Trim();
         _pomodoroEndsAtUtc = DateTimeOffset.UtcNow.Add(duration);
         _pomodoroTimer.Start();
@@ -987,6 +1352,12 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
     public void TogglePomodoroTimer()
     {
+        if (_alarmAutoStopUtc is not null)
+        {
+            DismissActiveTimerAlarm();
+            return;
+        }
+
         if (_pomodoroEndsAtUtc is not null)
         {
             string stoppedName = _activeTimerLabel;
@@ -1060,7 +1431,10 @@ public sealed class ProductivityHubCoordinator : IDisposable
             {
                 if (_notificationFeed.TryAccept(fallbackApp, title, body, out var accepted) && accepted is not null)
                 {
-                    EnsureIslandWindow().ShowNotificationItem(accepted);
+                    foreach (var island in EnsureIslandWindows())
+                    {
+                        island.ShowNotificationItem(accepted);
+                    }
                 }
             }
 
@@ -1095,13 +1469,16 @@ public sealed class ProductivityHubCoordinator : IDisposable
         string? pomoText = FormatCurrentPomodoroBadge();
         _desktopWidgetWindow?.RefreshClockText(pomoText);
 
-        if (_dynamicIslandWindow is null && !_coordinator.CurrentConfig.Productivity.Island.EnableDynamicIsland)
+        if (_dynamicIslandWindows.Count == 0 && !_coordinator.CurrentConfig.Productivity.Island.EnableDynamicIsland)
         {
             return;
         }
 
         bool nightVisible = _nightLightWindow is { IsVisible: true };
-        EnsureIslandWindow().UpdateExternalBadges(_windowUtility.IsKeepAwakeActive, nightVisible, pomoText);
+        foreach (var island in EnsureIslandWindows())
+        {
+            island.UpdateExternalBadges(_windowUtility.IsKeepAwakeActive, nightVisible, pomoText);
+        }
     }
 
     private void OnPomodoroTick(object? sender, EventArgs e)
@@ -1121,13 +1498,122 @@ public sealed class ProductivityHubCoordinator : IDisposable
             RefreshIslandBadges();
             if (!_coordinator.IsLocked)
             {
-                System.Media.SystemSounds.Asterisk.Play();
-                ShowAppToast($"⏰ Hết giờ: {finishedLabel}!", "Hãy nghỉ mắt và thư giãn ít phút nhé.", "🎉", 4200);
+                StartTimerAlarm(finishedLabel);
             }
             return;
         }
 
         RefreshIslandBadges();
+    }
+
+    private void StartTimerAlarm(string label)
+    {
+        _ringingAlarmLabel = string.IsNullOrWhiteSpace(label) ? "Hẹn giờ" : label.Trim();
+        _alarmAutoStopUtc = DateTimeOffset.UtcNow.AddMinutes(ProductivityConfig.MaxTimerAlarmRingMinutes);
+        _alarmTickCounter = 0;
+
+        _notificationFeed.TryAccept(
+            "InputGuard",
+            $"⏰ Hết giờ: {_ringingAlarmLabel}",
+            "Báo thức đang reo trên Dynamic Island",
+            out _);
+
+        System.Media.SystemSounds.Exclamation.Play();
+        if (!BroadcastAlarmAlert(pulseVisual: true))
+        {
+            _fallbackToastFactory().ShowBriefUnlockAnimation($"⏰ Hết giờ: {_ringingAlarmLabel}!", 4200);
+        }
+
+        _alarmRingTimer.Start();
+    }
+
+    private void OnAlarmRingTick(object? sender, EventArgs e)
+    {
+        if (_coordinator.IsLocked || _alarmAutoStopUtc is not { } stopUtc)
+        {
+            StopTimerAlarm(restoreResting: true);
+            return;
+        }
+
+        TimeSpan remaining = stopUtc - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero)
+        {
+            StopTimerAlarm(restoreResting: true);
+            return;
+        }
+
+        _alarmTickCounter++;
+        bool pulse = (_alarmTickCounter % 4) == 0;
+        if (pulse)
+        {
+            System.Media.SystemSounds.Exclamation.Play();
+        }
+
+        BroadcastAlarmAlert(pulseVisual: pulse);
+    }
+
+    private bool BroadcastAlarmAlert(bool pulseVisual)
+    {
+        if (_alarmAutoStopUtc is not { } stopUtc)
+        {
+            return false;
+        }
+
+        TimeSpan remaining = stopUtc - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        var islands = EnsureIslandWindows();
+        if (islands.Count == 0)
+        {
+            return false;
+        }
+
+        int snoozeMins = Math.Clamp(_coordinator.CurrentConfig.Productivity.TimerAlarmSnoozeMinutes, 1, 60);
+        string label = _ringingAlarmLabel ?? _activeTimerLabel;
+        foreach (var island in islands)
+        {
+            island.ShowAlarmAlert(label, snoozeMins, remaining, pulseVisual);
+        }
+
+        return true;
+    }
+
+    public void DismissActiveTimerAlarm()
+    {
+        StopTimerAlarm(restoreResting: true);
+    }
+
+    public void SnoozeActiveTimerAlarm()
+    {
+        string label = _ringingAlarmLabel ?? _activeTimerLabel;
+        StopTimerAlarm(restoreResting: false);
+        if (_coordinator.IsLocked)
+        {
+            return;
+        }
+
+        int snoozeMins = Math.Clamp(_coordinator.CurrentConfig.Productivity.TimerAlarmSnoozeMinutes, 1, 60);
+        StartCustomCountdown(TimeSpan.FromMinutes(snoozeMins), label);
+    }
+
+    private void StopTimerAlarm(bool restoreResting)
+    {
+        bool wasActive = _alarmAutoStopUtc is not null || _alarmRingTimer.IsEnabled;
+        _alarmRingTimer.Stop();
+        _alarmAutoStopUtc = null;
+        _ringingAlarmLabel = null;
+        _alarmTickCounter = 0;
+
+        if (wasActive && restoreResting)
+        {
+            foreach (var island in _dynamicIslandWindows)
+            {
+                island.DismissAlarmAlert();
+            }
+        }
     }
 
     private void OnAnnotateRegionCaptured(Bitmap croppedBitmap)
@@ -1166,6 +1652,50 @@ public sealed class ProductivityHubCoordinator : IDisposable
                 _captureTargetWindowBeforeOverlay,
                 captured,
                 prefLang);
+        }
+    }
+
+    private async void OnQrRegionCaptured(OcrCapturedRegion captured)
+    {
+        using (captured.Bitmap)
+        {
+            if (_coordinator.IsLocked)
+            {
+                return;
+            }
+
+            IReadOnlyList<QrDecodedResult> decoded = Array.Empty<QrDecodedResult>();
+            try
+            {
+                var bmp = captured.Bitmap;
+                int w = bmp.Width;
+                int h = bmp.Height;
+                var rect = new System.Drawing.Rectangle(0, 0, w, h);
+                var bmpData = bmp.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                int stride = bmpData.Stride;
+                byte[] bytes = new byte[stride * h];
+                try
+                {
+                    System.Runtime.InteropServices.Marshal.Copy(bmpData.Scan0, bytes, 0, bytes.Length);
+                }
+                finally
+                {
+                    bmp.UnlockBits(bmpData);
+                }
+
+                decoded = await Task.Run(() => QrCodeDecoder.DecodeFromBgra32(bytes, w, h, stride));
+            }
+            catch
+            {
+                decoded = Array.Empty<QrDecodedResult>();
+            }
+
+            if (_coordinator.IsLocked)
+            {
+                return;
+            }
+
+            EnsureQrToolWindow().PresentScanResults(decoded, wasScanAttempted: true);
         }
     }
 
@@ -1209,7 +1739,7 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
         return new List<PaletteCommandItem>
         {
-            new("island", "🏝️", "Mở rộng Dynamic Island & Khay File tạm", "Bung bảng điều khiển Nhạc, Âm lượng, Mic, Độ sáng & Khay kéo thả file", "Island", "dynamic island nhac am luong do sang file drop", () => { EnsureIslandWindow().ExpandControlDeck(); return Task.CompletedTask; }),
+            new("island", "🏝️", "Mở rộng Dynamic Island & Khay File tạm", "Bung bảng điều khiển Nhạc, Âm lượng, Mic, Độ sáng & Khay kéo thả file", "Island", "dynamic island nhac am luong do sang file drop", () => { ExpandIslandOnActiveMonitor(); return Task.CompletedTask; }),
             new("theme_cycle", "🎨", $"Đổi nhanh Chủ đề màu kế tiếp (Đang dùng: {ThemeManager.CurrentTheme.DisplayName})", "Xoay vòng qua 8 chủ đề kính Sáng/Tối: Sapphire, Cyber Violet, Emerald, Rose, Amber, Ruby, Frost, Pearl", "Theme", "theme mau chu de giao dien dark light", CycleThemePresetAsync),
             new("widget_toggle", "🧩", _coordinator.CurrentConfig.Appearance.EnableDesktopWidget ? "Ẩn Widget Liquid Glass trên màn hình nền" : "Bật Widget Liquid Glass trên màn hình nền (Đồng hồ, CPU/RAM, Đĩa nhạc)", "Tiện ích nổi trên Desktop với 4 kiểu bố cục Bento / StandBy / Vinyl / System", "Widget", "widget dong ho cpu ram bento desktop", ToggleDesktopWidgetAsync),
             new("widget_style", "✦", "Đổi kiểu bố cục Widget màn hình nền (StandBy / System / Vinyl / Bento)", "Chuyển đổi nhanh giữa 4 phong cách hiển thị Widget trên mặt bàn", "Style", "widget style layout kieu bo cuc vinyl clock", CycleDesktopWidgetStyleAsync),
@@ -1217,6 +1747,8 @@ public sealed class ProductivityHubCoordinator : IDisposable
             new("mic_mute", "🎙️", micTitle, "Khóa/mở thu âm toàn cục kèm đèn báo 🎙️✕ trên Dynamic Island", prod.MicMuteHotkey.ToDisplayString(), "mic microphone mute tat mic hop online zoom meet", () => { ToggleMicrophoneMute(); return Task.CompletedTask; }),
             new("snap_shot", "📸", "Chụp màn hình Đánh dấu & Che mờ nhạy cảm", "Vẽ mũi tên, khung chữ nhật, bút dạ quang hoặc Pixelate che mật khẩu", prod.ScreenshotAnnotateHotkey.ToDisplayString(), "screenshot annotate chup man hinh ve mui ten che mo blur", () => { BeginScreenshotAnnotateCapture(); return Task.CompletedTask; }),
             new("ocr", "🔍", "Chụp vùng màn hình đọc chữ OCR", "Khoanh vùng bất kỳ trên màn hình để lấy văn bản vào Clipboard", prod.ScreenOcrHotkey.ToDisplayString(), "ocr text chu chup anh scan", () => { BeginScreenOcrCapture(); return Task.CompletedTask; }),
+            new("qr_scan", "📷", "Quét mã QR trên màn hình (Kéo vùng / Chọn cửa sổ)", "Kéo chọn vùng hoặc click vào cửa sổ/tab chứa mã QR để Copy hoặc Mở link", "QR Scan", "qr quet ma scan barcode link copy mo", () => { BeginQrScreenScan(); return Task.CompletedTask; }),
+            new("qr_gen", "📲", "Tạo mã QR từ văn bản / đường dẫn", "Nhập text hoặc URL để tạo mã QR, sao chép ảnh hoặc lưu file PNG", "QR Gen", "qr tao ma generate text url png", () => { OpenQrGenerator(); return Task.CompletedTask; }),
             new("color", "🎨", "Hút mã màu màn hình (Color Picker)", "Kính lúp phóng đại 9×9 pixel, lấy nhanh #HEX hoặc rgb()", prod.ColorPickerHotkey.ToDisplayString(), "color picker mau hex rgb", () => { BeginColorPickerCapture(); return Task.CompletedTask; }),
             new("privacy", "🛡️", "Che mờ màn hình riêng tư (Privacy Shield / Boss Key)", "Phủ kính mờ toàn màn hình & tạm tắt tiếng khi có người lại gần", prod.PrivacyCurtainHotkey.ToDisplayString(), "privacy blur boss key che man hinh rieng tu", () => { TogglePrivacyCurtain(); return Task.CompletedTask; }),
             new("snap_left", "◧", $"Chia cửa sổ 1/2 Trái ({winTitle})", "Căn sát mép trái màn hình chuẩn từng pixel (bù viền bóng DWM)", prod.SnapLeftHotkey.ToDisplayString(), "snap left chia trai 1/2 window", () => { SnapActiveWindow(WindowSnapPreset.LeftHalf, targetWindowHwnd); return Task.CompletedTask; }),
@@ -1266,9 +1798,35 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
     public void Dispose()
     {
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _widgetTelemetryTimer.Stop();
         _smartAutomationTimer.Stop();
         _pomodoroTimer.Stop();
+        _alarmRingTimer.Stop();
+        foreach (var island in _dynamicIslandWindows.ToList())
+        {
+            try
+            {
+                island.Close();
+            }
+            catch
+            {
+                // Ignore window disposal exceptions on shutdown
+            }
+        }
+        _dynamicIslandWindows.Clear();
+        foreach (var clipWin in _clipboardActionWindows.ToList())
+        {
+            try
+            {
+                clipWin.Close();
+            }
+            catch
+            {
+                // Ignore window disposal exceptions on shutdown
+            }
+        }
+        _clipboardActionWindows.Clear();
         _snippetExpander.Dispose();
         _powerNetService.Dispose();
         _customPopupInterceptor.Dispose();

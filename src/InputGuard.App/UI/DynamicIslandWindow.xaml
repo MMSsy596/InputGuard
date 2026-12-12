@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="InputGuard Dynamic Island"
         Width="720"
-        Height="126"
+        Height="648"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="{x:Null}"
@@ -13,7 +13,7 @@
         AllowDrop="True"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
-        RenderOptions.BitmapScalingMode="HighQuality"
+        RenderOptions.BitmapScalingMode="Linear"
         Deactivated="OnIslandDeactivated">
 
     <!-- Transparent root canvas: alpha=0 areas outside CapsuleOuterHost are 100% OS click-through -->
@@ -49,10 +49,11 @@
                 <Border.Effect>
                     <DropShadowEffect x:Name="IslandDropShadow"
                                       Color="#38BDF8"
-                                      BlurRadius="22"
+                                      BlurRadius="14"
                                       ShadowDepth="4"
                                       Direction="270"
-                                      Opacity="0.28" />
+                                      Opacity="0.28"
+                                      RenderingBias="Performance" />
                 </Border.Effect>
             </Border>
 
@@ -398,263 +399,578 @@
                             </Border>
                         </Grid>
 
-                        <!-- 4. EXPANDED CONTROL CENTER -->
+                        <!-- 3B. PERSISTENT TIMER ALARM MORPH -->
+                        <Grid x:Name="AlarmAlertPanel"
+                              Visibility="Collapsed"
+                              Margin="14,10"
+                              Width="456"
+                              Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0"
+                                    Width="36"
+                                    Height="36"
+                                    CornerRadius="12"
+                                    Background="{DynamicResource DangerSoftBgBrush}"
+                                    BorderBrush="{DynamicResource DangerSoftBorderBrush}"
+                                    BorderThickness="1"
+                                    VerticalAlignment="Center"
+                                    Margin="0,0,10,0"
+                                    RenderTransformOrigin="0.5,0.5">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="AlarmIconScale" ScaleX="1" ScaleY="1" />
+                                </Border.RenderTransform>
+                                <TextBlock x:Name="AlarmIconText"
+                                           Text="⏰"
+                                           FontSize="17"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                            </Border>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="AlarmTitleText"
+                                           Text="⏰ Hết giờ"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           FontSize="13.5"
+                                           FontWeight="Bold"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="AlarmSubtitleText"
+                                           Text="Đang báo thức • Tự tắt sau 10:00"
+                                           Foreground="{DynamicResource DangerTextBrush}"
+                                           FontSize="11.4"
+                                           Margin="0,2,0,0"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Margin="10,0,0,0">
+                                <Button x:Name="AlarmSnoozeButton"
+                                        Content="⏰ +10p"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="10,6"
+                                        FontSize="11.5"
+                                        Margin="0,0,6,0"
+                                        ToolTip="Nhắc lại sau"
+                                        Click="OnAlarmSnoozeClick" />
+                                <Button x:Name="AlarmDismissButton"
+                                        Content="Tắt ngay"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        Padding="11,6"
+                                        FontSize="11.5"
+                                        Click="OnAlarmDismissClick" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- 4. EXPANDED DECK: 2 SEPARATE SCREENS (LEFT: NOTIFICATION CENTER <-> RIGHT: CONTROL CENTER) -->
                         <StackPanel x:Name="ExpandedDeckPanel"
                                     Visibility="Collapsed"
-                                    Margin="15,13"
-                                    Width="396">
-                            <!-- Top Header -->
-                            <Grid Margin="0,0,0,9">
+                                    Margin="17,14"
+                                    Width="452">
+                            <!-- Top Header with iOS / HyperOS Segmented Switcher + Win11 Network/Battery + Edit & Collapse -->
+                            <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="ExpandedHeaderStatus"
-                                           Text="⚡ Dynamic Island • Trung tâm điều khiển"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           FontSize="11.5"
-                                           VerticalAlignment="Center" />
-                                <TextBlock x:Name="BatteryHeaderBadge"
-                                           Grid.Column="1"
-                                           Text="🔌 100%"
-                                           Foreground="{DynamicResource AccentTextBrush}"
-                                           FontSize="11.5"
-                                           FontWeight="SemiBold"
-                                           VerticalAlignment="Center"
-                                           Margin="0,0,10,0" />
-                                <Button Grid.Column="2"
-                                        Content="Thu gọn ▲"
-                                        Style="{StaticResource SecondaryButtonStyle}"
-                                        Padding="8,3"
-                                        FontSize="11"
-                                        Click="OnCollapseButtonClick" />
+
+                                <!-- Segmented Pill Switcher: Thông báo (Trái) <-> Điều khiển (Phải) -->
+                                <Border Grid.Column="0"
+                                        HorizontalAlignment="Left"
+                                        Background="{DynamicResource SubtlePanelBgBrush}"
+                                        BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="13"
+                                        Padding="3">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="DeckTabNotifBtn"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Padding="10,4.5"
+                                                FontSize="11.6"
+                                                Margin="0,0,3,0"
+                                                Click="OnDeckTabNotifClick">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="🔔 Thông báo" VerticalAlignment="Center" />
+                                                <Border x:Name="DeckNotifCountBadge"
+                                                        Visibility="Collapsed"
+                                                        Background="{DynamicResource AccentSoftBgBrush}"
+                                                        BorderBrush="{DynamicResource AccentSoftBorderBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="7"
+                                                        Padding="5.5,0.5"
+                                                        Margin="6,0,0,0"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock x:Name="DeckNotifCountText"
+                                                               Text="0"
+                                                               Foreground="{DynamicResource AccentTextBrush}"
+                                                               FontSize="10.2"
+                                                               FontWeight="Bold" />
+                                                </Border>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="DeckTabControlBtn"
+                                                Content="🎛️ Điều khiển"
+                                                Style="{StaticResource PrimaryButtonStyle}"
+                                                Padding="10,4.5"
+                                                FontSize="11.6"
+                                                Click="OnDeckTabControlClick" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Windows 11 Status Cluster + Edit Mode + Icon-Only Collapse -->
+                                <StackPanel Grid.Column="1"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center"
+                                            Margin="6,0,0,0">
+                                    <!-- Win11 Wi-Fi / Network Button -->
+                                    <Button x:Name="WifiHeaderBtn"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Height="28"
+                                            Padding="7,4"
+                                            Margin="0,0,4,0"
+                                            ToolTip="Wi-Fi / Mạng"
+                                            Click="OnWifiHeaderClick">
+                                        <Grid Width="15" Height="13" VerticalAlignment="Center">
+                                            <!-- Win11 Wi-Fi Connected -->
+                                            <Path x:Name="WifiConnectedIcon"
+                                                  Fill="{DynamicResource TextPrimaryBrush}"
+                                                  Stretch="Uniform"
+                                                  Data="M12,4.5 C7.3,4.5 3.1,6.4 0,9.5 L1.5,11 C4.2,8.3 7.9,6.7 12,6.7 C16.1,6.7 19.8,8.3 22.5,11 L24,9.5 C20.9,6.4 16.7,4.5 12,4.5 Z M12,9.2 C8.5,9.2 5.4,10.6 3.2,12.9 L4.7,14.4 C6.5,12.5 9.1,11.3 12,11.3 C14.9,11.3 17.5,12.5 19.3,14.4 L20.8,12.9 C18.6,10.6 15.5,9.2 12,9.2 Z M12,13.9 C9.8,13.9 7.8,14.8 6.4,16.3 L7.9,17.8 C8.9,16.7 10.4,16 12,16 C13.6,16 15.1,16.7 16.1,17.8 L17.6,16.3 C16.2,14.8 14.2,13.9 12,13.9 Z M12,18.2 A1.8,1.8 0 1 0 12,21.8 A1.8,1.8 0 1 0 12,18.2 Z" />
+                                            <!-- Win11 Ethernet Connected -->
+                                            <Path x:Name="EthernetConnectedIcon"
+                                                  Visibility="Collapsed"
+                                                  Fill="{DynamicResource TextPrimaryBrush}"
+                                                  Stretch="Uniform"
+                                                  Data="M4,4 H20 A2,2 0 0 1 22,6 V15 A2,2 0 0 1 20,17 H13 V19 H17 V21 H7 V19 H11 V17 H4 A2,2 0 0 1 2,15 V6 A2,2 0 0 1 4,4 Z M4,6 V15 H20 V6 Z" />
+                                            <!-- Win11 Disconnected -->
+                                            <Path x:Name="WifiDisconnectedIcon"
+                                                  Visibility="Collapsed"
+                                                  Fill="#EF4444"
+                                                  Stretch="Uniform"
+                                                  Data="M3,3 L21,21 L19.6,22.4 L16.1,18.9 C14.9,18.3 13.5,18 12,18 A1.8,1.8 0 1 0 12,21.6 C12.4,21.6 12.8,21.5 13.1,21.3 L10.7,18.9 C9.5,18.5 8.6,17.8 7.9,17 L6.4,18.5 C4.9,17 3.7,15.2 2.8,13.2 L1.5,11.9 L0,10.4 C1.5,8.9 3.2,7.6 5.1,6.7 L1.6,3.2 L3,3 Z M12,4.5 C16.7,4.5 20.9,6.4 24,9.5 L22.5,11 C20.4,8.9 17.6,7.4 14.4,6.9 L12,4.5 Z" />
+                                        </Grid>
+                                    </Button>
+
+                                    <!-- Win11 Horizontal Battery + Percentage Button -->
+                                    <Button x:Name="BatteryHeaderBtn"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Height="28"
+                                            Padding="7,4"
+                                            Margin="0,0,4,0"
+                                            ToolTip="Trạng thái Pin &amp; Nguồn"
+                                            Click="OnBatteryHeaderClick">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Grid Width="22" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                <Border Width="20"
+                                                        Height="11"
+                                                        HorizontalAlignment="Left"
+                                                        VerticalAlignment="Center"
+                                                        CornerRadius="2.5"
+                                                        BorderThickness="1.3"
+                                                        BorderBrush="{DynamicResource TextPrimaryBrush}"
+                                                        Padding="1.5">
+                                                    <Border x:Name="BatteryFillBar"
+                                                            Width="14"
+                                                            HorizontalAlignment="Left"
+                                                            CornerRadius="1"
+                                                            Background="{DynamicResource AccentBrush}" />
+                                                </Border>
+                                                <Border Width="2"
+                                                        Height="5"
+                                                        HorizontalAlignment="Right"
+                                                        VerticalAlignment="Center"
+                                                        CornerRadius="0,1,1,0"
+                                                        Background="{DynamicResource TextPrimaryBrush}"
+                                                        Opacity="0.8" />
+                                                <Path x:Name="BatteryChargingIcon"
+                                                      Visibility="Collapsed"
+                                                      Width="7"
+                                                      Height="9"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center"
+                                                      Margin="-2,0,0,0"
+                                                      Stretch="Uniform"
+                                                      Fill="{DynamicResource OnAccentTextBrush}"
+                                                      Data="M7,0 L1,8 H5 L4,14 L11,6 H7 Z" />
+                                            </Grid>
+                                            <TextBlock x:Name="BatteryHeaderBadge"
+                                                       Text="100%"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       FontSize="11.2"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <!-- Edit Quick Actions Mode Toggle -->
+                                    <Button x:Name="DeckEditModeBtn"
+                                            Content="✎"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Width="28"
+                                            Height="28"
+                                            Padding="0"
+                                            FontSize="12"
+                                            Margin="0,0,4,0"
+                                            ToolTip="Chỉnh sửa nút chức năng (Thêm / Xóa / Sắp xếp)"
+                                            Click="OnToggleDeckEditModeClick" />
+
+                                    <!-- Icon-Only Collapse Button -->
+                                    <Button x:Name="CollapseDeckBtn"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Width="28"
+                                            Height="28"
+                                            Padding="0"
+                                            ToolTip="Thu gọn"
+                                            Click="OnCollapseButtonClick">
+                                        <Path Width="10"
+                                              Height="7"
+                                              Stretch="Uniform"
+                                              Stroke="{DynamicResource TextPrimaryBrush}"
+                                              StrokeThickness="1.8"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"
+                                              StrokeLineJoin="Round"
+                                              Data="M 1,6 L 5,2 L 9,6" />
+                                    </Button>
+                                </StackPanel>
                             </Grid>
 
-                            <!-- Media Player Card with Dynamic Album Accent Border -->
-                            <Border x:Name="MediaDeckCard"
-                                    Background="{DynamicResource SubtlePanelBgBrush}"
-                                    BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="15"
-                                    Padding="10"
-                                    Margin="0,0,0,9">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="46" />
-                                        <ColumnDefinition Width="10" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <Border x:Name="ExpandedArtFrame"
-                                            Grid.Column="0"
-                                            Width="46"
-                                            Height="46"
-                                            CornerRadius="11"
-                                            Background="{DynamicResource AccentSoftBgBrush}"
-                                            ClipToBounds="True"
+                            <!-- Animated 2-Screen Dual-Slide Stage -->
+                            <Grid x:Name="ExpandedDeckPageStage" ClipToBounds="True">
+                                <!-- LEFT SCREEN: NOTIFICATION CENTER (Trung tâm thông báo) -->
+                                <StackPanel x:Name="NotificationCenterPage"
+                                            Visibility="Collapsed"
                                             RenderTransformOrigin="0.5,0.5">
-                                        <Border.RenderTransform>
-                                            <ScaleTransform x:Name="ExpandedArtScale" ScaleX="1" ScaleY="1" />
-                                        </Border.RenderTransform>
-                                        <Grid>
-                                            <TextBlock Text="🎵" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                            <Image x:Name="ExpandedAlbumArtImage" Stretch="UniformToFill" />
-                                        </Grid>
-                                    </Border>
+                                    <StackPanel.RenderTransform>
+                                        <TranslateTransform x:Name="NotifPageTranslate" X="0" />
+                                    </StackPanel.RenderTransform>
 
-                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                        <TextBlock x:Name="ExpandedTrackTitle"
-                                                   Text="Chưa phát nhạc"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                   FontSize="13.2"
-                                                   FontWeight="Bold"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="ExpandedTrackArtist"
-                                                   Text="Mở Spotify, YouTube, Edge/Chrome để điều khiển"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                                   FontSize="11.5"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Margin="0,2,0,0" />
-                                    </StackPanel>
-
-                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                                        <Button Content="⏮" Style="{StaticResource SecondaryButtonStyle}" Padding="8,5" FontSize="12" Margin="0,0,4,0" Click="OnMediaPrevClick" />
-                                        <Button x:Name="MediaPlayPauseBtn" Content="⏯" Style="{StaticResource PrimaryButtonStyle}" Padding="10,5" FontSize="12" Margin="0,0,4,0" Click="OnMediaPlayPauseClick" />
-                                        <Button Content="⏭" Style="{StaticResource SecondaryButtonStyle}" Padding="8,5" FontSize="12" Click="OnMediaNextClick" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-
-                            <!-- Volume & Brightness Sliders -->
-                            <Border Background="{DynamicResource SubtlePanelBgBrush}"
-                                    BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="14"
-                                    Padding="10,8"
-                                    Margin="0,0,0,9">
-                                <StackPanel>
-                                    <Grid Margin="0,0,0,6">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="32" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="38" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button x:Name="DeckMuteButton"
-                                                Grid.Column="0"
-                                                Content="🔊"
-                                                ToolTip="Tắt / Bật loa"
-                                                Style="{StaticResource SecondaryButtonStyle}"
-                                                Padding="4,2"
-                                                FontSize="12"
-                                                Click="OnDeckMuteClick" />
-                                        <Slider x:Name="DeckVolumeSlider"
-                                                Grid.Column="1"
-                                                Minimum="0"
-                                                Maximum="100"
-                                                VerticalAlignment="Center"
-                                                Margin="7,0,5,0"
-                                                ValueChanged="OnDeckVolumeSliderChanged" />
-                                        <TextBlock x:Name="DeckVolumeLabel"
-                                                   Grid.Column="2"
-                                                   Text="50%"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                   FontSize="11.8"
-                                                   FontWeight="SemiBold"
-                                                   TextAlignment="Right"
-                                                   VerticalAlignment="Center" />
-                                        <Button x:Name="DeckAudioOutButton"
-                                                Grid.Column="3"
-                                                Content="🎧 Loa"
-                                                ToolTip="Chuyển đổi nhanh Loa ngoài ↔ Tai nghe"
-                                                Style="{StaticResource SecondaryButtonStyle}"
-                                                Padding="6,2.5"
-                                                FontSize="10.8"
-                                                Margin="6,0,0,0"
-                                                Click="OnDeckAudioOutClick" />
-                                        <Button x:Name="DeckMicMuteButton"
-                                                Grid.Column="4"
-                                                Content="🎙️ Bật"
-                                                ToolTip="Tắt / Bật Microphone toàn hệ thống"
-                                                Style="{StaticResource SecondaryButtonStyle}"
-                                                Padding="6,2.5"
-                                                FontSize="10.8"
-                                                Margin="5,0,0,0"
-                                                Click="OnDeckMicMuteClick" />
-                                    </Grid>
-
-                                    <Grid x:Name="DeckBrightnessRow">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="32" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="42" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="☀️" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        <Slider x:Name="DeckBrightnessSlider"
-                                                Grid.Column="1"
-                                                Minimum="5"
-                                                Maximum="100"
-                                                VerticalAlignment="Center"
-                                                Margin="8,0,6,0"
-                                                ValueChanged="OnDeckBrightnessSliderChanged" />
-                                        <TextBlock x:Name="DeckBrightnessLabel"
-                                                   Grid.Column="2"
-                                                   Text="100%"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                   FontSize="12"
-                                                   FontWeight="SemiBold"
-                                                   TextAlignment="Right"
-                                                   VerticalAlignment="Center" />
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- Quick Action Grid -->
-                            <UniformGrid Columns="5" Margin="0,0,0,6">
-                                <Button Content="⚡ Lệnh" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,4" Click="OnQuickPaletteClick" />
-                                <Button Content="📸 Chụp" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,4" Click="OnQuickScreenshotClick" />
-                                <Button Content="🔍 OCR" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,4" Click="OnQuickOcrClick" />
-                                <Button Content="🎨 Màu" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,4" Click="OnQuickColorClick" />
-                                <Button Content="📋 Clip" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,0,4" Click="OnQuickClipboardClick" />
-                                <Button Content="🛡️ Che" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,0" Click="OnQuickPrivacyClick" />
-                                <Button x:Name="QuickNightBtn" Content="🌙 Đêm" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,0" Click="OnQuickNightFilterClick" />
-                                <Button x:Name="QuickAwakeBtn" Content="☕ Tỉnh" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,0" Click="OnQuickAwakeClick" />
-                                <Button x:Name="QuickPomoBtn" Content="⏱️ Pomo" Style="{StaticResource SecondaryButtonStyle}" Padding="5,6" FontSize="11" Margin="0,0,4,0" Click="OnQuickPomoClick" />
-                                <Button Content="🔒 Khóa" Style="{StaticResource PrimaryButtonStyle}" Padding="5,6" FontSize="11" Click="OnQuickLockClick" />
-                            </UniformGrid>
-
-                            <!-- Drop Zone Shelf -->
-                            <Border x:Name="DropShelfSection"
-                                    Background="{DynamicResource SubtlePanelBgBrush}"
-                                    BorderBrush="{DynamicResource AccentSoftBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="12"
-                                    Padding="9,7"
-                                    Margin="0,2,0,4">
-                                <StackPanel>
-                                    <Grid Margin="0,0,0,4">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="DropShelfTitleText"
-                                                   Text="📥 Khay File tạm (Kéo file thả vào Đảo để giữ hoặc gửi sang Điện thoại)"
-                                                   Foreground="{DynamicResource AccentTextBrush}"
-                                                   FontSize="11.2"
-                                                   FontWeight="SemiBold"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center" />
-                                        <Button x:Name="ClearShelfBtn"
-                                                Grid.Column="1"
-                                                Visibility="Collapsed"
-                                                Content="Xóa khay"
-                                                Style="{StaticResource SecondaryButtonStyle}"
-                                                Padding="7,2"
-                                                FontSize="10.5"
-                                                Click="OnClearShelfClick" />
-                                    </Grid>
-                                    <ScrollViewer MaxHeight="84" VerticalScrollBarVisibility="Auto">
-                                        <StackPanel x:Name="DropShelfItemsHost" />
-                                    </ScrollViewer>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- Recent Notification History Drawer -->
-                            <Border x:Name="RecentNotifSection"
-                                    Visibility="Collapsed"
-                                    Background="{DynamicResource SubtlePanelBgBrush}"
-                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="12"
-                                    Padding="9,6"
-                                    Margin="0,2,0,0">
-                                <StackPanel>
-                                    <Grid Margin="0,0,0,4">
+                                    <Grid Margin="2,0,2,8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="RecentNotifHeaderText"
-                                                   Text="🔔 Thông báo gần đây"
-                                                   Foreground="{DynamicResource AccentTextBrush}"
-                                                   FontSize="11.2"
+                                                   Grid.Column="0"
+                                                   Text="🔔 Thông báo"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   FontSize="13.5"
                                                    FontWeight="SemiBold"
                                                    VerticalAlignment="Center" />
-                                        <Button Grid.Column="1"
-                                                Content="Xóa TB"
+                                        <Button x:Name="ClearRecentNotifsBtn"
+                                                Grid.Column="1"
+                                                Content="Xóa tất cả"
                                                 Style="{StaticResource SecondaryButtonStyle}"
-                                                Padding="7,2"
-                                                FontSize="10.2"
+                                                Padding="9,3.5"
+                                                FontSize="11"
+                                                VerticalAlignment="Center"
                                                 Click="OnClearRecentNotifsClick" />
                                     </Grid>
-                                    <ScrollViewer MaxHeight="96" VerticalScrollBarVisibility="Auto">
+
+                                    <!-- Muted / Snoozed Apps Quick Restore Bar -->
+                                    <Border x:Name="MutedAppsNoticeBar"
+                                            Visibility="Collapsed"
+                                            Background="{DynamicResource AccentSoftBgBrush}"
+                                            BorderBrush="{DynamicResource AccentSoftBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="11"
+                                            Padding="10,6"
+                                            Margin="0,0,0,8">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="MutedAppsNoticeText"
+                                                       Text="🔕 Đang im lặng / tắt 1 ứng dụng"
+                                                       Foreground="{DynamicResource AccentTextBrush}"
+                                                       FontSize="11.2"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <Button Grid.Column="1"
+                                                    Content="Bật lại tất cả"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    Padding="8,2.5"
+                                                    FontSize="10.5"
+                                                    Margin="8,0,0,0"
+                                                    Click="OnUnmuteAllAppsClick" />
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Empty State -->
+                                    <Border x:Name="NotifEmptyStateCard"
+                                            Visibility="Collapsed"
+                                            Background="{DynamicResource SubtlePanelBgBrush}"
+                                            BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16"
+                                            Height="276"
+                                            Padding="20">
+                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                            <TextBlock Text="🔕"
+                                                       FontSize="30"
+                                                       HorizontalAlignment="Center"
+                                                       Margin="0,0,0,8" />
+                                            <TextBlock Text="Không có thông báo"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       FontSize="13.5"
+                                                       FontWeight="SemiBold"
+                                                       HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Dedicated Scrollable Notification Cards -->
+                                    <ScrollViewer x:Name="NotifListScrollViewer"
+                                                  MaxHeight="352"
+                                                  VerticalScrollBarVisibility="Auto">
                                         <StackPanel x:Name="RecentNotifListHost" />
                                     </ScrollViewer>
                                 </StackPanel>
-                            </Border>
+
+                                <!-- RIGHT SCREEN: CONTROL CENTER (Trung tâm điều khiển) -->
+                                <StackPanel x:Name="ControlCenterPage"
+                                            Visibility="Visible"
+                                            RenderTransformOrigin="0.5,0.5">
+                                    <StackPanel.RenderTransform>
+                                        <TranslateTransform x:Name="ControlPageTranslate" X="0" />
+                                    </StackPanel.RenderTransform>
+
+                                    <!-- Media Player Card with Dynamic Album Accent Border -->
+                                    <Border x:Name="MediaDeckCard"
+                                            Background="{DynamicResource SubtlePanelBgBrush}"
+                                            BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16"
+                                            Padding="12"
+                                            Margin="0,0,0,11">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="52" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Border x:Name="ExpandedArtFrame"
+                                                    Grid.Column="0"
+                                                    Width="52"
+                                                    Height="52"
+                                                    CornerRadius="12"
+                                                    Background="{DynamicResource AccentSoftBgBrush}"
+                                                    ClipToBounds="True"
+                                                    RenderTransformOrigin="0.5,0.5">
+                                                <Border.RenderTransform>
+                                                    <ScaleTransform x:Name="ExpandedArtScale" ScaleX="1" ScaleY="1" />
+                                                </Border.RenderTransform>
+                                                <Grid>
+                                                    <TextBlock Text="🎵" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <Image x:Name="ExpandedAlbumArtImage" Stretch="UniformToFill" />
+                                                </Grid>
+                                            </Border>
+
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                <TextBlock x:Name="ExpandedTrackTitle"
+                                                           Text="Chưa phát nhạc"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           FontSize="14.2"
+                                                           FontWeight="Bold"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock x:Name="ExpandedTrackArtist"
+                                                           Text="Không có nội dung đang phát"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           FontSize="12"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,2.5,0,0" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                <Button Content="⏮" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" FontSize="12" Margin="0,0,4,0" Click="OnMediaPrevClick" />
+                                                <Button x:Name="MediaPlayPauseBtn" Content="⏯" Style="{StaticResource PrimaryButtonStyle}" Padding="10,6" FontSize="12" Margin="0,0,4,0" Click="OnMediaPlayPauseClick" />
+                                                <Button Content="⏭" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" FontSize="12" Margin="0,0,4,0" Click="OnMediaNextClick" />
+                                                <Button x:Name="MediaOpenPopupBtn"
+                                                        Content="⤢"
+                                                        ToolTip="Mở bảng điều khiển phương tiện (Tua, Âm lượng, Nguồn phát)"
+                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                        Padding="8,6"
+                                                        FontSize="12"
+                                                        Click="OnOpenMediaPopupClick" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Volume & Brightness Sliders -->
+                                    <Border Background="{DynamicResource SubtlePanelBgBrush}"
+                                            BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="15"
+                                            Padding="12,10"
+                                            Margin="0,0,0,11">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="34" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="40" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button x:Name="DeckMuteButton"
+                                                        Grid.Column="0"
+                                                        Content="🔊"
+                                                        ToolTip="Tắt / Bật loa"
+                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                        Padding="5,3"
+                                                        FontSize="12.5"
+                                                        Click="OnDeckMuteClick" />
+                                                <Slider x:Name="DeckVolumeSlider"
+                                                        Grid.Column="1"
+                                                        Minimum="0"
+                                                        Maximum="100"
+                                                        VerticalAlignment="Center"
+                                                        Margin="8,0,6,0"
+                                                        ValueChanged="OnDeckVolumeSliderChanged" />
+                                                <TextBlock x:Name="DeckVolumeLabel"
+                                                           Grid.Column="2"
+                                                           Text="50%"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           FontSize="12.2"
+                                                           FontWeight="SemiBold"
+                                                           TextAlignment="Right"
+                                                           VerticalAlignment="Center" />
+                                                <Button x:Name="DeckAudioOutButton"
+                                                        Grid.Column="3"
+                                                        Content="🎧 Loa"
+                                                        ToolTip="Chuyển đổi nhanh Loa ngoài ↔ Tai nghe"
+                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                        Padding="7,3"
+                                                        FontSize="11.2"
+                                                        Margin="7,0,0,0"
+                                                        Click="OnDeckAudioOutClick" />
+                                                <Button x:Name="DeckMicMuteButton"
+                                                        Grid.Column="4"
+                                                        Content="🎙️ Bật"
+                                                        ToolTip="Tắt / Bật Microphone toàn hệ thống"
+                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                        Padding="7,3"
+                                                        FontSize="11.2"
+                                                        Margin="5,0,0,0"
+                                                        Click="OnDeckMicMuteClick" />
+                                            </Grid>
+
+                                            <Grid x:Name="DeckBrightnessRow">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="34" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="44" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="☀️" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <Slider x:Name="DeckBrightnessSlider"
+                                                        Grid.Column="1"
+                                                        Minimum="5"
+                                                        Maximum="100"
+                                                        VerticalAlignment="Center"
+                                                        Margin="8,0,6,0"
+                                                        ValueChanged="OnDeckBrightnessSliderChanged" />
+                                                <TextBlock x:Name="DeckBrightnessLabel"
+                                                           Grid.Column="2"
+                                                           Text="100%"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           FontSize="12.4"
+                                                           FontWeight="SemiBold"
+                                                           TextAlignment="Right"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Dynamic Customizable Quick Action Grid + Edit Mode Tray -->
+                                    <UniformGrid x:Name="QuickActionsGrid" Columns="5" Margin="0,0,0,9" />
+
+                                    <Border x:Name="QuickActionsEditTray"
+                                            Visibility="Collapsed"
+                                            Background="{DynamicResource SubtlePanelBgBrush}"
+                                            BorderBrush="{DynamicResource AccentSoftBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="13"
+                                            Padding="10,8"
+                                            Margin="0,0,0,9">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="✎ Kéo thả hoặc bấm ◀ ▶ • Phím tắt chưa bật:"
+                                                           Foreground="{DynamicResource AccentTextBrush}"
+                                                           FontSize="10.8"
+                                                           FontWeight="SemiBold"
+                                                           VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <Button Grid.Column="1"
+                                                        Content="↺ Mặc định"
+                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                        Padding="7,2.5"
+                                                        FontSize="10.2"
+                                                        Margin="6,0,4,0"
+                                                        Click="OnResetQuickActionsDefaultClick" />
+                                                <Button Grid.Column="2"
+                                                        Content="✓ Xong"
+                                                        Style="{StaticResource PrimaryButtonStyle}"
+                                                        Padding="8,2.5"
+                                                        FontSize="10.2"
+                                                        Click="OnToggleDeckEditModeClick" />
+                                            </Grid>
+                                            <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
+                                                <UniformGrid x:Name="AddableActionsWrap" Columns="4" />
+                                            </ScrollViewer>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Drop Zone Shelf -->
+                                    <Border x:Name="DropShelfSection"
+                                            Background="{DynamicResource SubtlePanelBgBrush}"
+                                            BorderBrush="{DynamicResource AccentSoftBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="13"
+                                            Padding="11,8"
+                                            Margin="0,2,0,0">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="DropShelfTitleText"
+                                                           Text="📥 Khay tệp"
+                                                           Foreground="{DynamicResource AccentTextBrush}"
+                                                           FontSize="11.6"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <Button x:Name="ClearShelfBtn"
+                                                        Grid.Column="1"
+                                                        Visibility="Collapsed"
+                                                        Content="Xóa khay"
+                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                        Padding="8,2.5"
+                                                        FontSize="10.8"
+                                                        Click="OnClearShelfClick" />
+                                            </Grid>
+                                            <ScrollViewer MaxHeight="94" VerticalScrollBarVisibility="Auto">
+                                                <StackPanel x:Name="DropShelfItemsHost" />
+                                            </ScrollViewer>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
                         </StackPanel>
                     </Grid>
                 </Grid>

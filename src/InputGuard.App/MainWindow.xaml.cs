@@ -54,6 +54,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<AccentColorChoice, Border> _accentChipBorders = new();
     private readonly Dictionary<IslandIconPack, Border> _iconCardBorders = new();
     private readonly Dictionary<DesktopWidgetPreset, Border> _widgetStyleBorders = new();
+    private readonly List<(string DeviceName, System.Windows.Controls.CheckBox Box)> _islandMonitorCheckboxes = new();
 
     private AppearanceConfig _draftAppearance = AppearanceConfig.CreateDefault();
     private bool _appearanceGalleriesBuilt;
@@ -93,7 +94,12 @@ public partial class MainWindow : Window
 
         SourceInitialized += (_, _) => LiquidGlassHelper.SyncWindowCaptionTheme(this, ThemeManager.CurrentTheme);
         ThemeManager.ThemeChanged += OnGlobalThemeChanged;
-        Closed += (_, _) => ThemeManager.ThemeChanged -= OnGlobalThemeChanged;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        Closed += (_, _) =>
+        {
+            ThemeManager.ThemeChanged -= OnGlobalThemeChanged;
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        };
 
         Loaded += OnLoaded;
         IsVisibleChanged += (_, _) =>
@@ -278,6 +284,7 @@ public partial class MainWindow : Window
             // Productivity & Dynamic Island controls
             DynamicIslandConfig island = prod.Island;
             EnableDynamicIslandCheck.IsChecked = island.EnableDynamicIsland;
+            RebuildIslandMonitorCheckboxes(island);
             IslandCompactPillRadio.IsChecked = island.IdleMode == DynamicIslandIdleMode.CompactPill;
             IslandAutoHideRadio.IsChecked = island.IdleMode == DynamicIslandIdleMode.AutoHideWhenIdle;
             IslandShowMediaCheck.IsChecked = island.ShowMediaPlayer;
@@ -306,6 +313,7 @@ public partial class MainWindow : Window
             _showBotTokenPlaintext = false;
             MaxClipboardItemsBox.Text = prod.MaxClipboardItems.ToString(CultureInfo.InvariantCulture);
             PomodoroMinutesBox.Text = prod.PomodoroFocusMinutes.ToString(CultureInfo.InvariantCulture);
+            TimerSnoozeMinutesBox.Text = prod.TimerAlarmSnoozeMinutes.ToString(CultureInfo.InvariantCulture);
 
             // Appearance, Themes, Icon Packs & Widgets
             AppearanceConfig app = cfg.Appearance.Normalize();
@@ -316,6 +324,11 @@ public partial class MainWindow : Window
             IslandModeCpuRamRadio.IsChecked = app.IslandWidgetMode == IslandIdleWidgetMode.SystemCpuRam;
             IslandModeMottoRadio.IsChecked = app.IslandWidgetMode == IslandIdleWidgetMode.CustomMotto;
             CustomMottoBox.Text = app.CustomIslandMotto;
+            EnablePopupTransparencyCheck.IsChecked = app.EnablePopupTransparency;
+            PopupOpacitySlider.Value = app.PopupOpacityPercent;
+            PopupOpacityLabel.Text = $"{app.PopupOpacityPercent}%";
+            PopupOpacitySliderRow.IsEnabled = app.EnablePopupTransparency;
+            PopupOpacitySliderRow.Opacity = app.EnablePopupTransparency ? 1.0 : 0.45;
             EnableDesktopWidgetCheck.IsChecked = app.EnableDesktopWidget;
             WidgetClickThroughCheck.IsChecked = app.DesktopWidgetClickThrough;
             WidgetOpacitySlider.Value = app.DesktopWidgetOpacityPercent;
@@ -655,7 +668,90 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnExpandDynamicIslandNowClick(object sender, RoutedEventArgs e) => _productivityHub?.IslandWindow.ExpandControlDeck();
+    private void OnExpandDynamicIslandNowClick(object sender, RoutedEventArgs e) => _productivityHub?.ExpandIslandOnActiveMonitor();
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_isLoadingUi && IsInitialized)
+            {
+                RebuildIslandMonitorCheckboxes(BuildDynamicIslandConfigFromUi());
+            }
+        });
+    }
+
+    private void RebuildIslandMonitorCheckboxes(DynamicIslandConfig islandCfg)
+    {
+        if (IslandMonitorsWrapPanel is null)
+        {
+            return;
+        }
+
+        IslandMonitorsWrapPanel.Children.Clear();
+        _islandMonitorCheckboxes.Clear();
+
+        var monitors = NativeMethods.GetAllDisplayMonitors();
+        for (int i = 0; i < monitors.Count; i++)
+        {
+            var mon = monitors[i];
+            string label = mon.IsPrimary
+                ? $"Màn {i + 1} (Chính • {mon.MonitorWidthPx}×{mon.MonitorHeightPx})"
+                : $"Màn {i + 1} ({mon.MonitorWidthPx}×{mon.MonitorHeightPx})";
+
+            var cb = new System.Windows.Controls.CheckBox
+            {
+                Content = label,
+                IsChecked = islandCfg.IsMonitorEnabled(mon.DeviceName) || (!islandCfg.EnableDynamicIsland && !islandCfg.DisabledMonitorDeviceNames.Contains(mon.DeviceName, StringComparer.OrdinalIgnoreCase)),
+                Margin = new Thickness(0, 0, 18, 4),
+                ToolTip = $"{mon.DeviceName} ({mon.MonitorWidthPx}×{mon.MonitorHeightPx})"
+            };
+
+            _islandMonitorCheckboxes.Add((mon.DeviceName, cb));
+            IslandMonitorsWrapPanel.Children.Add(cb);
+        }
+    }
+
+    private DynamicIslandConfig BuildDynamicIslandConfigFromUi()
+    {
+        DynamicIslandConfig savedIsland = _coordinator.CurrentConfig.Productivity.Island;
+        var connectedNames = new HashSet<string>(
+            _islandMonitorCheckboxes.Select(x => x.DeviceName),
+            StringComparer.OrdinalIgnoreCase);
+
+        var disabledList = new List<string>();
+        foreach (string prev in savedIsland.DisabledMonitorDeviceNames)
+        {
+            string clean = (prev ?? string.Empty).Trim();
+            if (clean.Length > 0 && !connectedNames.Contains(clean))
+            {
+                disabledList.Add(clean);
+            }
+        }
+
+        foreach (var (deviceName, box) in _islandMonitorCheckboxes)
+        {
+            if (box.IsChecked != true)
+            {
+                disabledList.Add(deviceName);
+            }
+        }
+
+        return new DynamicIslandConfig
+        {
+            EnableDynamicIsland = EnableDynamicIslandCheck.IsChecked == true,
+            IdleMode = IslandAutoHideRadio.IsChecked == true
+                ? DynamicIslandIdleMode.AutoHideWhenIdle
+                : DynamicIslandIdleMode.CompactPill,
+            ShowMediaPlayer = IslandShowMediaCheck.IsChecked == true,
+            OverrideVolumeAndBrightnessOsd = IslandOverrideOsdCheck.IsChecked == true,
+            InterceptSystemNotifications = IslandInterceptNotifCheck.IsChecked == true,
+            SuppressDuplicateSystemToastBanner = savedIsland.SuppressDuplicateSystemToastBanner,
+            AutoHideInFullscreen = IslandAutoHideFullscreenCheck.IsChecked == true,
+            MutedNotificationApps = savedIsland.MutedNotificationApps,
+            DisabledMonitorDeviceNames = disabledList
+        };
+    }
 
     private void OnOpenFocusAssistClick(object sender, RoutedEventArgs e) => ProductivityHubCoordinator.OpenWindowsFocusAssistSettings();
 
@@ -718,6 +814,18 @@ public partial class MainWindow : Window
             _productivityHub?.BeginScreenOcrCapture();
         });
     }
+
+    private void OnLaunchQrScanClick(object sender, RoutedEventArgs e)
+    {
+        Hide();
+        Dispatcher.BeginInvoke(async () =>
+        {
+            await Task.Delay(180);
+            _productivityHub?.BeginQrScreenScan();
+        });
+    }
+
+    private void OnLaunchQrGeneratorClick(object sender, RoutedEventArgs e) => _productivityHub?.OpenQrGenerator();
 
     private void OnLaunchColorPickerClick(object sender, RoutedEventArgs e)
     {
@@ -999,6 +1107,8 @@ public partial class MainWindow : Window
         {
             IslandWidgetMode = islandMode,
             CustomIslandMotto = CustomMottoBox.Text,
+            EnablePopupTransparency = EnablePopupTransparencyCheck.IsChecked == true,
+            PopupOpacityPercent = (int)Math.Round(PopupOpacitySlider.Value),
             EnableDesktopWidget = EnableDesktopWidgetCheck.IsChecked == true,
             DesktopWidgetClickThrough = WidgetClickThroughCheck.IsChecked == true,
             DesktopWidgetOpacityPercent = (int)Math.Round(WidgetOpacitySlider.Value),
@@ -1016,7 +1126,7 @@ public partial class MainWindow : Window
         UpdateAppearanceSelectionHighlights();
 
         _productivityHub?.RefreshWidgetAndIslandTelemetry();
-        _productivityHub?.IslandWindow.TransitionToRestingState(animatePop: false);
+        _productivityHub?.TransitionAllIslandsToRestingState(animatePop: false);
     }
 
     private void UpdateAppearanceSelectionHighlights()
@@ -1058,6 +1168,22 @@ public partial class MainWindow : Window
     private void OnCustomMottoTextChanged(object sender, TextChangedEventArgs e) => ApplyLiveAppearancePreview();
 
     private void OnAppearanceLivePreviewChanged(object sender, RoutedEventArgs e) => ApplyLiveAppearancePreview();
+
+    private void OnPopupTransparencyChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingUi || !IsInitialized || PopupOpacitySliderRow is null) return;
+        bool enabled = EnablePopupTransparencyCheck.IsChecked == true;
+        PopupOpacitySliderRow.IsEnabled = enabled;
+        PopupOpacitySliderRow.Opacity = enabled ? 1.0 : 0.45;
+        ApplyLiveAppearancePreview();
+    }
+
+    private void OnPopupOpacitySliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isLoadingUi || !IsInitialized || PopupOpacityLabel is null) return;
+        PopupOpacityLabel.Text = $"{(int)Math.Round(e.NewValue)}%";
+        ApplyLiveAppearancePreview();
+    }
 
     private void OnWidgetOpacitySliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
@@ -1685,6 +1811,12 @@ public partial class MainWindow : Window
                 return false;
             }
 
+            if (!int.TryParse(TimerSnoozeMinutesBox.Text.Trim(), out int snoozeMins) || snoozeMins is < 1 or > 60)
+            {
+                ShowBanner("Thời gian nhắc lại báo thức hẹn giờ phải từ 1 đến 60 phút.", BannerKind.Error);
+                return false;
+            }
+
             if (!int.TryParse(AutoLockIdleMinutesBox.Text.Trim(), out int autoLockIdleMins) || autoLockIdleMins is < 0 or > 120)
             {
                 ShowBanner("Thời gian tự động khóa khi rời máy phải từ 0 (tắt) đến 120 phút.", BannerKind.Error);
@@ -1710,18 +1842,7 @@ public partial class MainWindow : Window
                     ? UnlockInputMode.Keyboard
                     : UnlockInputMode.Auto;
 
-            var islandCfg = new DynamicIslandConfig
-            {
-                EnableDynamicIsland = EnableDynamicIslandCheck.IsChecked == true,
-                IdleMode = IslandAutoHideRadio.IsChecked == true
-                    ? DynamicIslandIdleMode.AutoHideWhenIdle
-                    : DynamicIslandIdleMode.CompactPill,
-                ShowMediaPlayer = IslandShowMediaCheck.IsChecked == true,
-                OverrideVolumeAndBrightnessOsd = IslandOverrideOsdCheck.IsChecked == true,
-                InterceptSystemNotifications = IslandInterceptNotifCheck.IsChecked == true,
-                SuppressDuplicateSystemToastBanner = _coordinator.CurrentConfig.Productivity.Island.SuppressDuplicateSystemToastBanner,
-                AutoHideInFullscreen = IslandAutoHideFullscreenCheck.IsChecked == true
-            };
+            DynamicIslandConfig islandCfg = BuildDynamicIslandConfigFromUi();
 
             var productivityCfg = new ProductivityConfig
             {
@@ -1743,6 +1864,7 @@ public partial class MainWindow : Window
                 KeepSystemAwake = KeepSystemAwakeCheck.IsChecked == true,
                 PreferredOcrLanguageTag = (PreferredOcrLangCombo.SelectedItem as OcrLangOption)?.Tag ?? "auto",
                 PomodoroFocusMinutes = pomoMins,
+                TimerAlarmSnoozeMinutes = snoozeMins,
                 AutoLockIdleMinutes = autoLockIdleMins,
                 EnableNightWarmFilter = EnableNightWarmFilterCheck.IsChecked == true,
                 NightWarmStrengthPercent = nightStrength,

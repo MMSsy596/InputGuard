@@ -7,6 +7,8 @@ public sealed record ProductivityConfig
     public const int DefaultLanRemotePort = 49820;
     public const int DefaultMaxClipboardItems = 40;
     public const int DefaultPomodoroMinutes = 25;
+    public const int DefaultTimerAlarmSnoozeMinutes = 10;
+    public const int MaxTimerAlarmRingMinutes = 10;
     public const int DefaultNightWarmStrengthPercent = 35;
 
     public bool EnableProductivityShortcuts { get; init; } = true;
@@ -55,6 +57,8 @@ public sealed record ProductivityConfig
     public string PreferredOcrLanguageTag { get; init; } = "auto";
 
     public int PomodoroFocusMinutes { get; init; } = DefaultPomodoroMinutes;
+
+    public int TimerAlarmSnoozeMinutes { get; init; } = DefaultTimerAlarmSnoozeMinutes;
 
     public bool EnableLanRemote { get; init; } = false;
 
@@ -115,6 +119,7 @@ public sealed record ProductivityConfig
             SnapCenterHotkey = sCenter,
             MicMuteHotkey = mic,
             PreferredOcrLanguageTag = string.IsNullOrWhiteSpace(PreferredOcrLanguageTag) ? "auto" : PreferredOcrLanguageTag.Trim(),
+            TimerAlarmSnoozeMinutes = TimerAlarmSnoozeMinutes == 0 ? DefaultTimerAlarmSnoozeMinutes : Math.Clamp(TimerAlarmSnoozeMinutes, 1, 60),
             NightWarmStrengthPercent = NightWarmStrengthPercent == 0 ? DefaultNightWarmStrengthPercent : Math.Clamp(NightWarmStrengthPercent, 10, 70),
             Island = Island ?? DynamicIslandConfig.CreateDefault()
         };
@@ -155,6 +160,11 @@ public sealed record ProductivityConfig
         if (PomodoroFocusMinutes is < 1 or > 180)
         {
             return ConfigValidationResult.Invalid("Thời lượng tập trung Pomodoro phải từ 1 đến 180 phút.");
+        }
+
+        if (TimerAlarmSnoozeMinutes is < 1 or > 60)
+        {
+            return ConfigValidationResult.Invalid("Thời gian nhắc lại báo thức hẹn giờ phải từ 1 đến 60 phút.");
         }
 
         if (AutoLockIdleMinutes is < 0 or > 120)

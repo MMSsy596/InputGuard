@@ -4,7 +4,7 @@
         Title="InputGuard — Clipboard &amp; Snippets"
         Width="500"
         Height="545"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="Manual"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"

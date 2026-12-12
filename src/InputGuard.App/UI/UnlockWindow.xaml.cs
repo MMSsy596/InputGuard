@@ -1220,11 +1220,7 @@ public partial class UnlockWindow : Window
 
     private void CenterOnPrimaryScreen()
     {
-        Rect workArea = SystemParameters.WorkArea;
-        double w = ActualWidth > 0 ? ActualWidth : Width;
-        double h = ActualHeight > 0 ? ActualHeight : 290;
-        Left = workArea.Left + (workArea.Width - w) / 2;
-        Top = workArea.Top + (workArea.Height - h) / 2;
+        WindowMotionHelper.PositionOnActiveMonitor(this, verticalRatio: 0.5);
     }
 
     private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)

@@ -424,14 +424,10 @@
                     <!-- Quick Launch Deck -->
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
-                            <TextBlock Text="⚡ Khởi chạy nhanh Công cụ làm việc hàng ngày"
+                            <TextBlock Text="⚡ Khởi chạy nhanh"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        FontSize="15.2"
                                        FontWeight="SemiBold"
-                                       Margin="0,0,0,6" />
-                            <TextBlock Text="Mở ngay các tiện ích Liquid Glass hoặc bấm tổ hợp phím tắt bất kỳ lúc nào khi đang làm việc:"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontSize="12.3"
                                        Margin="0,0,0,10" />
                             <WrapPanel>
                                 <Button Content="🏝️ Bung Dynamic Island" Style="{StaticResource PrimaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnExpandDynamicIslandNowClick" />
@@ -439,6 +435,8 @@
                                 <Button Content="📸 Chụp vẽ &amp; Che mờ" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnLaunchScreenshotAnnotateClick" />
                                 <Button Content="📋 Clipboard &amp; Gõ tắt" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnLaunchClipboardHubClick" />
                                 <Button Content="🔍 Chụp vùng đọc chữ OCR" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnLaunchOcrClick" />
+                                <Button Content="📷 Quét mã QR" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnLaunchQrScanClick" />
+                                <Button Content="📲 Tạo mã QR" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnLaunchQrGeneratorClick" />
                                 <Button Content="🎨 Hút mã màu màn hình" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnLaunchColorPickerClick" />
                                 <Button Content="🛡️ Che màn hình (Boss Key)" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnTogglePrivacyCurtainNowClick" />
                                 <Button Content="🌙 Dịu mắt ban đêm" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnToggleNightFilterNowClick" />
@@ -456,19 +454,22 @@
                     <!-- Dynamic Island Settings Card -->
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
-                            <TextBlock Text="🏝️ Dynamic Island Liquid Glass (Trình phát nhạc, Âm lượng, Độ sáng &amp; Thông báo)"
+                            <TextBlock Text="🏝️ Dynamic Island"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        FontSize="15.2"
                                        FontWeight="SemiBold"
-                                       Margin="0,0,0,6" />
-                            <TextBlock Text="Thiết kế siêu nhẹ (0% CPU khi nghỉ — thuần sự kiện phần cứng &amp; WinRT): Bấm vào Đảo để mở bảng điều khiển, hoặc lăn con lăn chuột trực tiếp trên Đảo (nửa trái = Độ sáng, nửa phải = Âm lượng, chuột giữa = Tắt tiếng)."
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontSize="12.3"
-                                       TextWrapping="Wrap"
                                        Margin="0,0,0,8" />
 
                             <CheckBox x:Name="EnableDynamicIslandCheck"
-                                      Content="Bật Dynamic Island ở chính giữa cạnh trên màn hình" />
+                                      Content="Bật Dynamic Island ở cạnh trên màn hình" />
+
+                            <StackPanel x:Name="IslandMonitorsSection" Margin="51,4,0,8">
+                                <TextBlock Text="Màn hình hiển thị Dynamic Island:"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           FontSize="12.2"
+                                           Margin="0,0,0,6" />
+                                <WrapPanel x:Name="IslandMonitorsWrapPanel" />
+                            </StackPanel>
 
                             <StackPanel Margin="51,4,0,6">
                                 <TextBlock Text="Chế độ hiển thị khi không có sự kiện:"
@@ -526,19 +527,14 @@
                     <!-- Phone Web Remote via LAN + QR -->
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
-                            <TextBlock Text="📱 Điều khiển máy tính từ xa qua Điện thoại (Phone Web Remote — Wi-Fi / LAN)"
+                            <TextBlock Text="📱 Phone Web Remote (LAN)"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        FontSize="15.2"
                                        FontWeight="SemiBold"
-                                       Margin="0,0,0,6" />
-                            <TextBlock Text="Không cần cài thêm app trên điện thoại: Quét mã QR bên dưới (cùng mạng Wi-Fi) để mở/khóa InputGuard từ xa, dùng làm Touchpad đa điểm, gõ Tiếng Việt bằng giọng nói, chỉnh âm lượng/Media và tắt màn hình."
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontSize="12.3"
-                                       TextWrapping="Wrap"
                                        Margin="0,0,0,8" />
 
                             <CheckBox x:Name="EnableLanRemoteCheck"
-                                      Content="Bật máy chủ Phone Web Remote nội bộ (chỉ nhận kết nối LAN nội bộ, bảo vệ bằng mã ghép nối / PIN)"
+                                      Content="Bật máy chủ Phone Web Remote nội bộ"
                                       Checked="OnLanRemoteToggleChanged"
                                       Unchecked="OnLanRemoteToggleChanged" />
 
@@ -608,19 +604,14 @@
                     <!-- Dedicated Bot Control API (Telegram Bot / Automation Scripts) -->
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
-                            <TextBlock Text="🤖 Bot Control API (Bot Telegram / Script khóa &amp; mở nhanh)"
+                            <TextBlock Text="🤖 Bot Control API"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        FontSize="15.2"
                                        FontWeight="SemiBold"
-                                       Margin="0,0,0,6" />
-                            <TextBlock Text="Tách riêng một HTTP API nhẹ độc lập với Phone Remote và mật khẩu Windows (khắc phục dự phòng kể cả khi bị kẹt 1909). Bảo vệ bằng Bearer Token cố định &amp; giới hạn thử sai."
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontSize="12.3"
-                                       TextWrapping="Wrap"
                                        Margin="0,0,0,8" />
 
                             <CheckBox x:Name="EnableBotApiCheck"
-                                      Content="Bật Bot Control API riêng (POST /api/bot/lock, POST /api/bot/unlock, GET /api/bot/status)"
+                                      Content="Bật Bot Control API (lock / unlock / status)"
                                       Checked="OnBotApiToggleChanged"
                                       Unchecked="OnBotApiToggleChanged" />
 
@@ -981,6 +972,20 @@
                                              FontSize="13.5"
                                              Text="25" />
                                 </StackPanel>
+
+                                <StackPanel Margin="0,10,7,0">
+                                    <TextBlock Text="Nhắc lại báo thức hẹn giờ (phút, 1–60):"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               FontSize="12"
+                                               Margin="0,0,0,4" />
+                                    <TextBox x:Name="TimerSnoozeMinutesBox"
+                                             Background="{DynamicResource BgInputBrush}"
+                                             Foreground="{DynamicResource TextPrimaryBrush}"
+                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                             Padding="8,6"
+                                             FontSize="13.5"
+                                             Text="10" />
+                                </StackPanel>
                             </UniformGrid>
                         </StackPanel>
                     </Border>
@@ -988,41 +993,65 @@
 
                 <!-- ===================== TAB 3: THEMES, ACCENT COLORS, ICON PACKS & WIDGETS ===================== -->
                 <StackPanel x:Name="AppearanceTabPanel" Visibility="Collapsed">
-                    <!-- Card 1: 8 Curated Themes -->
+                    <!-- Card 1: Curated Themes + Global Popup Transparency -->
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
-                            <TextBlock Text="1. Bộ Sưu Tập Chủ Đề Giao Diện (Live Preview — Sáng &amp; Tối)"
+                            <TextBlock Text="1. Chủ đề giao diện"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        FontSize="15.2"
                                        FontWeight="SemiBold"
-                                       Margin="0,0,0,4" />
-                            <TextBlock Text="Bấm chọn bất kỳ chủ đề nào để áp dụng thử ngay lập tức lên toàn bộ Cửa sổ, Dynamic Island &amp; Widget (nhấn 'Lưu cài đặt' để ghi nhớ vĩnh viễn):"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontSize="12.3"
-                                       TextWrapping="Wrap"
                                        Margin="0,0,0,10" />
-                            <UniformGrid x:Name="ThemeGalleryGrid" Columns="2" />
+                            <UniformGrid x:Name="ThemeGalleryGrid" Columns="2" Margin="0,0,0,12" />
+
+                            <Border Background="{DynamicResource SubtlePanelBgBrush}"
+                                    BorderBrush="{DynamicResource SubtlePanelBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="12,10">
+                                <StackPanel>
+                                    <CheckBox x:Name="EnablePopupTransparencyCheck"
+                                              Content="🫧 Chế độ trong suốt cho toàn bộ Popup"
+                                              Checked="OnPopupTransparencyChanged"
+                                              Unchecked="OnPopupTransparencyChanged" />
+                                    <Grid x:Name="PopupOpacitySliderRow" Margin="0,8,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="46" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Độ rõ nền Popup:"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,12,0" />
+                                        <Slider x:Name="PopupOpacitySlider"
+                                                Grid.Column="1"
+                                                Minimum="25"
+                                                Maximum="100"
+                                                Value="82"
+                                                VerticalAlignment="Center"
+                                                ValueChanged="OnPopupOpacitySliderChanged" />
+                                        <TextBlock x:Name="PopupOpacityLabel"
+                                                   Grid.Column="2"
+                                                   Text="82%"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   FontWeight="SemiBold"
+                                                   TextAlignment="Right"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
 
-                    <!-- Card 2: 9 Accent Color Swatches + 6 Vector Icon Packs -->
+                    <!-- Card 2: Accent Color Swatches + Vector Icon Packs -->
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
-                            <TextBlock Text="2. Bảng Màu Nhấn Hào Quang &amp; Bộ Biểu Tượng Vector"
+                            <TextBlock Text="2. Màu nhấn &amp; Biểu tượng"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        FontSize="15.2"
                                        FontWeight="SemiBold"
-                                       Margin="0,0,0,6" />
-                            <TextBlock Text="Tùy chọn màu nhấn riêng cho nút bấm, viền kính, sóng nhạc và thanh trượt:"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontSize="12.2"
-                                       Margin="0,0,0,8" />
+                                       Margin="0,0,0,10" />
                             <WrapPanel x:Name="AccentSwatchesWrap" Margin="0,0,0,12" />
-
-                            <TextBlock Text="Biểu tượng linh vật / huy hiệu Vector trên viên thuốc Dynamic Island &amp; Widget:"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontSize="12.2"
-                                       Margin="0,0,0,8" />
                             <UniformGrid x:Name="IconPackGrid" Columns="3" />
                         </StackPanel>
                     </Border>
@@ -1030,26 +1059,22 @@
                     <!-- Card 3: Dynamic Island Resting Mini-Widget -->
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
-                            <TextBlock Text="3. Mini-Widget trực tiếp trên Viên thuốc Dynamic Island (Khi nghỉ)"
+                            <TextBlock Text="3. Hiển thị Dynamic Island khi nghỉ"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        FontSize="15.2"
                                        FontWeight="SemiBold"
-                                       Margin="0,0,0,6" />
-                            <TextBlock Text="Chọn thông tin hiển thị ngay trên viên thuốc Dynamic Island khi không phát nhạc:"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontSize="12.2"
-                                       Margin="0,0,0,8" />
+                                       Margin="0,0,0,10" />
 
                             <WrapPanel Margin="0,0,0,10">
                                 <RadioButton x:Name="IslandModeBrandRadio" GroupName="IslandWidgetModeGroup" Content="Nhãn InputGuard" Margin="0,0,18,6" Checked="OnIslandWidgetModeRadioChanged" />
                                 <RadioButton x:Name="IslandModeClockRadio" GroupName="IslandWidgetModeGroup" Content="🕰️ Đồng hồ &amp; Thứ ngày" Margin="0,0,18,6" Checked="OnIslandWidgetModeRadioChanged" />
                                 <RadioButton x:Name="IslandModeClockBatRadio" GroupName="IslandWidgetModeGroup" Content="🔋 Đồng hồ + % Pin" Margin="0,0,18,6" Checked="OnIslandWidgetModeRadioChanged" />
                                 <RadioButton x:Name="IslandModeCpuRamRadio" GroupName="IslandWidgetModeGroup" Content="📊 CPU % &amp; RAM %" Margin="0,0,18,6" Checked="OnIslandWidgetModeRadioChanged" />
-                                <RadioButton x:Name="IslandModeMottoRadio" GroupName="IslandWidgetModeGroup" Content="✨ Khẩu hiệu / Mục tiêu cá nhân" Margin="0,0,0,6" Checked="OnIslandWidgetModeRadioChanged" />
+                                <RadioButton x:Name="IslandModeMottoRadio" GroupName="IslandWidgetModeGroup" Content="✨ Khẩu hiệu cá nhân" Margin="0,0,0,6" Checked="OnIslandWidgetModeRadioChanged" />
                             </WrapPanel>
 
                             <StackPanel>
-                                <TextBlock Text="Nội dung khẩu hiệu / tiêu đề cá nhân (dùng cho cả Dynamic Island &amp; tiêu đề Widget màn hình nền):"
+                                <TextBlock Text="Khẩu hiệu cá nhân:"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            FontSize="12"
                                            Margin="0,0,0,4" />
@@ -1069,30 +1094,21 @@
                     <!-- Card 4: Floating Desktop Liquid Glass Widget -->
                     <Border Style="{StaticResource CardBorderStyle}" Margin="0">
                         <StackPanel>
-                            <TextBlock Text="4. Widget Liquid Glass Nổi Trên Màn Hình Nền (Desktop Widget)"
+                            <TextBlock Text="4. Desktop Widget"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        FontSize="15.2"
                                        FontWeight="SemiBold"
-                                       Margin="0,0,0,6" />
-                            <TextBlock Text="Tiện ích mặt bàn đồng bộ 100% theo màu chủ đề (kéo thả đặt vị trí tùy ý, tự động ẩn khi khóa máy, không tốn CPU khi nghỉ):"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontSize="12.2"
-                                       TextWrapping="Wrap"
                                        Margin="0,0,0,8" />
 
                             <CheckBox x:Name="EnableDesktopWidgetCheck"
-                                      Content="🧩 Hiển thị Widget Liquid Glass trên màn hình nền"
+                                      Content="🧩 Hiển thị Desktop Widget"
                                       Checked="OnAppearanceLivePreviewChanged"
                                       Unchecked="OnAppearanceLivePreviewChanged" />
 
-                            <TextBlock Text="Chọn phong cách bố cục Widget:"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontSize="12.2"
-                                       Margin="0,6,0,8" />
-                            <UniformGrid x:Name="WidgetStyleCardsGrid" Columns="2" Margin="0,0,0,10" />
+                            <UniformGrid x:Name="WidgetStyleCardsGrid" Columns="2" Margin="0,8,0,10" />
 
                             <CheckBox x:Name="WidgetClickThroughCheck"
-                                      Content="👻 Chế độ xuyên chuột (Click-through — cố định vị trí, bấm xuyên qua Widget xuống các icon bên dưới)"
+                                      Content="👻 Xuyên chuột (Click-through)"
                                       Checked="OnAppearanceLivePreviewChanged"
                                       Unchecked="OnAppearanceLivePreviewChanged" />
 

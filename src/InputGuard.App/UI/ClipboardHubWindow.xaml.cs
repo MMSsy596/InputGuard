@@ -61,11 +61,13 @@ public partial class ClipboardHubWindow : Window
         SearchBox.Clear();
         SwitchTab(openSnippetsTab);
 
+        WindowMotionHelper.PositionOnActiveMonitor(this, verticalRatio: 0.5);
         if (!IsVisible)
         {
             Show();
         }
 
+        WindowMotionHelper.PositionOnActiveMonitor(this, verticalRatio: 0.5);
         ApplyGlass();
         WindowMotionHelper.PlayEntranceBloom(this, HubScale, HubSlide, fromScale: 0.94, fromY: 8, durationMs: 175);
         Activate();

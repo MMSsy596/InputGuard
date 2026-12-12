@@ -57,6 +57,9 @@ public enum DesktopWidgetPreset
 public sealed record AppearanceConfig
 {
     public const int DefaultWidgetOpacityPercent = 92;
+    public const int DefaultPopupOpacityPercent = 82;
+    public const int MinPopupOpacityPercent = 25;
+    public const int MaxPopupOpacityPercent = 100;
     public const int MaxMottoLength = 48;
 
     public AppThemePreset Theme { get; init; } = AppThemePreset.ObsidianSapphire;
@@ -68,6 +71,10 @@ public sealed record AppearanceConfig
     public IslandIdleWidgetMode IslandWidgetMode { get; init; } = IslandIdleWidgetMode.BrandLabel;
 
     public string CustomIslandMotto { get; init; } = "Tập trung & Sáng tạo";
+
+    public bool EnablePopupTransparency { get; init; } = false;
+
+    public int PopupOpacityPercent { get; init; } = DefaultPopupOpacityPercent;
 
     public bool EnableDesktopWidget { get; init; } = false;
 
@@ -101,6 +108,9 @@ public sealed record AppearanceConfig
         return this with
         {
             CustomIslandMotto = cleanMotto,
+            PopupOpacityPercent = PopupOpacityPercent == 0
+                ? DefaultPopupOpacityPercent
+                : Math.Clamp(PopupOpacityPercent, MinPopupOpacityPercent, MaxPopupOpacityPercent),
             DesktopWidgetOpacityPercent = DesktopWidgetOpacityPercent == 0
                 ? DefaultWidgetOpacityPercent
                 : Math.Clamp(DesktopWidgetOpacityPercent, 40, 100),
@@ -139,6 +149,11 @@ public sealed record AppearanceConfig
         if (CustomIslandMotto is null || CustomIslandMotto.Length > MaxMottoLength)
         {
             return ConfigValidationResult.Invalid($"Khẩu hiệu trên Dynamic Island tối đa {MaxMottoLength} ký tự.");
+        }
+
+        if (PopupOpacityPercent is < MinPopupOpacityPercent or > MaxPopupOpacityPercent)
+        {
+            return ConfigValidationResult.Invalid($"Độ rõ của popup phải từ {MinPopupOpacityPercent}% đến {MaxPopupOpacityPercent}%.");
         }
 
         if (DesktopWidgetOpacityPercent is < 40 or > 100)

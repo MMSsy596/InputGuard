@@ -1,5 +1,7 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using InputGuard.Core.Productivity;
 
 namespace InputGuard.App.Services;
@@ -69,6 +71,31 @@ public static class QrCodeRenderer
         var image = new DrawingImage(group);
         image.Freeze();
         return image;
+    }
+
+    public static BitmapSource RenderToBitmapSource(string payload, int pixelSize = 512, int quietZoneModules = 3)
+    {
+        DrawingImage drawing = CreateDrawingImage(payload, quietZoneModules);
+        var visual = new DrawingVisual();
+        using (DrawingContext ctx = visual.RenderOpen())
+        {
+            ctx.DrawImage(drawing, new Rect(0, 0, pixelSize, pixelSize));
+        }
+
+        var rtb = new RenderTargetBitmap(pixelSize, pixelSize, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        rtb.Freeze();
+        return rtb;
+    }
+
+    public static byte[] RenderToPngBytes(string payload, int pixelSize = 512, int quietZoneModules = 3)
+    {
+        BitmapSource bmp = RenderToBitmapSource(payload, pixelSize, quietZoneModules);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bmp));
+        using var ms = new MemoryStream();
+        encoder.Save(ms);
+        return ms.ToArray();
     }
 
     private static bool IsInsideFinderEye(int x, int y, int size) =>

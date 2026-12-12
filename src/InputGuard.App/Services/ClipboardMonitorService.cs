@@ -24,6 +24,8 @@ public sealed class ClipboardMonitorService : IDisposable
     private long _suppressSelfCaptureUntilTickMs;
     private string? _lastSelfWrittenText;
 
+    public event Action<string>? ExternalTextCopied;
+
     public ClipboardMonitorService(LockCoordinator coordinator, ClipboardHistoryManager historyManager)
     {
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
@@ -213,7 +215,7 @@ public sealed class ClipboardMonitorService : IDisposable
 
     private async void OnClipboardUpdated()
     {
-        if (_coordinator.IsLocked || !_coordinator.CurrentConfig.Productivity.EnableClipboardHistory)
+        if (_coordinator.IsLocked)
         {
             return;
         }
@@ -259,10 +261,15 @@ public sealed class ClipboardMonitorService : IDisposable
             return;
         }
 
-        await _historyManager.RecordClipboardTextAsync(
-            text,
-            _coordinator.CurrentConfig.Productivity.MaxClipboardItems,
-            "Copy");
+        ExternalTextCopied?.Invoke(text);
+
+        if (_coordinator.CurrentConfig.Productivity.EnableClipboardHistory)
+        {
+            await _historyManager.RecordClipboardTextAsync(
+                text,
+                _coordinator.CurrentConfig.Productivity.MaxClipboardItems,
+                "Copy");
+        }
     }
 
     public void Dispose()

@@ -640,7 +640,8 @@ public sealed class UserNotificationListenerService : IDisposable
                         out string title,
                         out string body,
                         out string? appLogoUri,
-                        out string? previewImageUri))
+                        out string? previewImageUri,
+                        out string? actionUri))
                     {
                         string handlerKey = string.IsNullOrWhiteSpace(primaryId) ? appName : primaryId;
                         _lastToastUtcByHandler[handlerKey] = DateTimeOffset.UtcNow;
@@ -657,7 +658,9 @@ public sealed class UserNotificationListenerService : IDisposable
                             out var accepted,
                             iconSource: iconSrc,
                             fallbackIconSource: fallbackSrc,
-                            previewImageSource: previewImageUri) && accepted is not null)
+                            previewImageSource: previewImageUri,
+                            actionUri: actionUri,
+                            launchAppId: primaryId) && accepted is not null)
                         {
                             NotificationReceived?.Invoke(accepted);
                         }
@@ -708,17 +711,10 @@ public sealed class UserNotificationListenerService : IDisposable
         }
 
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        if (_lastToastUtcByHandler.TryGetValue(primaryId, out var lastToastAt)
-            && (now - lastToastAt).TotalSeconds < 2.8)
-        {
-            return;
-        }
+        bool hasRecentToast = _lastToastUtcByHandler.TryGetValue(primaryId, out var lastToastAt)
+            && (now - lastToastAt).TotalSeconds < 2.8;
 
-        bool increased = badgeCount > prevCount;
-        bool staleSameCountRefresh = isToastDisabledInWindows
-            && (!_lastBadgeNotifyUtcByHandler.TryGetValue(primaryId, out var prevNotify) || (now - prevNotify).TotalSeconds >= 8.0);
-
-        if (!increased && !staleSameCountRefresh)
+        if (!WpnToastPayloadParser.ShouldEmitBadgeFallback(prevCount, badgeCount, hasRecentToast))
         {
             return;
         }
@@ -728,12 +724,8 @@ public sealed class UserNotificationListenerService : IDisposable
         string? iconSrc = !string.IsNullOrWhiteSpace(assetIconUri) ? assetIconUri : primaryId;
         string? fallbackSrc = !string.IsNullOrWhiteSpace(primaryId) ? primaryId : parentId;
 
-        string headline = increased
-            ? $"Có tin nhắn mới ({badgeCount} chưa đọc)"
-            : $"Cập nhật tin nhắn ({badgeCount} chưa đọc)";
-        string detail = isToastDisabledInWindows
-            ? "Thông báo nền của ứng dụng đang tắt banner Windows — chạm hoặc mở ứng dụng để xem"
-            : string.Empty;
+        string headline = $"Có tin nhắn mới ({badgeCount} chưa đọc)";
+        string detail = string.Empty;
 
         if (_feedBuffer.TryAccept(
             appName,
@@ -741,7 +733,8 @@ public sealed class UserNotificationListenerService : IDisposable
             detail,
             out var accepted,
             iconSource: iconSrc,
-            fallbackIconSource: fallbackSrc) && accepted is not null)
+            fallbackIconSource: fallbackSrc,
+            launchAppId: primaryId) && accepted is not null)
         {
             NotificationReceived?.Invoke(accepted);
         }

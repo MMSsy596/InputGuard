@@ -41,6 +41,7 @@ internal static class NativeMethods
     public const int PBT_POWERSETTINGCHANGE = 0x8013;
     public const uint MONITOR_DEFAULTTONEAREST = 2;
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    public const int DWMWA_CLOAKED = 14;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const int DWMWA_BORDER_COLOR = 34;
     public const int DWMWA_CAPTION_COLOR = 35;
@@ -66,6 +67,7 @@ internal static class NativeMethods
     public const uint LWA_ALPHA = 0x00000002;
 
     public const int WCA_ACCENT_POLICY = 19;
+    public const int ACCENT_DISABLED = 0;
     public const int ACCENT_ENABLE_BLURBEHIND = 3;
     public const int ACCENT_ENABLE_ACRYLICBLURBEHIND = 4;
 
@@ -453,6 +455,17 @@ internal static class NativeMethods
         public uint dwFlags;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct MONITORINFOEXW
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szDevice;
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern int GetClassNameW(nint hWnd, char[] lpClassName, int nMaxCount);
 
@@ -466,9 +479,24 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     public static extern nint MonitorFromWindow(nint hwnd, uint dwFlags);
 
+    [DllImport("user32.dll")]
+    public static extern nint MonitorFromPoint(POINT pt, uint dwFlags);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetMonitorInfoW(nint hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetMonitorInfoW(nint hMonitor, ref MONITORINFOEXW lpmi);
+
+    private delegate bool MonitorEnumProc(nint hMonitor, nint hdcMonitor, ref RECT lprcMonitor, nint dwData);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(nint hdc, nint lprcClip, MonitorEnumProc lpfnEnum, nint dwData);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(nint hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern nint CreateFileW(
@@ -539,6 +567,9 @@ internal static class NativeMethods
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(nint hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
 
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    public static extern int DwmGetWindowAttributeInt(nint hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(nint hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
@@ -583,11 +614,141 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 
+    public readonly record struct DisplayMonitorBounds(
+        nint Handle,
+        string DeviceName,
+        RECT MonitorRect,
+        RECT WorkRect,
+        uint DpiX,
+        uint DpiY,
+        bool IsPrimary)
+    {
+        public int WorkWidthPx => Math.Max(1, WorkRect.Right - WorkRect.Left);
+        public int WorkHeightPx => Math.Max(1, WorkRect.Bottom - WorkRect.Top);
+        public int MonitorWidthPx => Math.Max(1, MonitorRect.Right - MonitorRect.Left);
+        public int MonitorHeightPx => Math.Max(1, MonitorRect.Bottom - MonitorRect.Top);
+        public double ScaleX => DpiX > 0 ? DpiX / 96.0 : 1.0;
+        public double ScaleY => DpiY > 0 ? DpiY / 96.0 : 1.0;
+        public double WorkWidthDip => WorkWidthPx / ScaleX;
+        public double WorkHeightDip => WorkHeightPx / ScaleY;
+    }
+
+    private const uint MONITORINFOF_PRIMARY = 0x00000001;
+    private const int MDT_EFFECTIVE_DPI = 0;
+
+    public static IReadOnlyList<DisplayMonitorBounds> GetAllDisplayMonitors()
+    {
+        var list = new List<DisplayMonitorBounds>();
+        try
+        {
+            EnumDisplayMonitors(0, 0, (nint hMon, nint _, ref RECT _, nint _) =>
+            {
+                var mi = new MONITORINFOEXW { cbSize = Marshal.SizeOf<MONITORINFOEXW>(), szDevice = string.Empty };
+                if (GetMonitorInfoW(hMon, ref mi))
+                {
+                    uint dpiX = 96;
+                    uint dpiY = 96;
+                    try
+                    {
+                        if (GetDpiForMonitor(hMon, MDT_EFFECTIVE_DPI, out uint dx, out uint dy) == 0 && dx > 0 && dy > 0)
+                        {
+                            dpiX = dx;
+                            dpiY = dy;
+                        }
+                    }
+                    catch
+                    {
+                        // Fallback to 96 DPI on systems without shcore.dll
+                    }
+
+                    bool isPrimary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+                    string dev = string.IsNullOrWhiteSpace(mi.szDevice)
+                        ? $"DISPLAY_{list.Count + 1}"
+                        : mi.szDevice.Trim();
+                    list.Add(new DisplayMonitorBounds(hMon, dev, mi.rcMonitor, mi.rcWork, dpiX, dpiY, isPrimary));
+                }
+
+                return true;
+            }, 0);
+        }
+        catch
+        {
+            // Fallback handled below if enumeration fails
+        }
+
+        return list
+            .OrderByDescending(m => m.IsPrimary)
+            .ThenBy(m => m.MonitorRect.Left)
+            .ThenBy(m => m.MonitorRect.Top)
+            .ToList();
+    }
+
+    public static nint GetMonitorHandleAtCursor()
+    {
+        try
+        {
+            if (GetCursorPos(out POINT pt))
+            {
+                return MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            }
+        }
+        catch
+        {
+            // Ignore
+        }
+
+        return 0;
+    }
+
+    public static DisplayMonitorBounds? GetActiveDisplayMonitor()
+    {
+        var monitors = GetAllDisplayMonitors();
+        if (monitors.Count == 0)
+        {
+            return null;
+        }
+
+        nint cursorMon = GetMonitorHandleAtCursor();
+        if (cursorMon != 0)
+        {
+            for (int i = 0; i < monitors.Count; i++)
+            {
+                if (monitors[i].Handle == cursorMon)
+                {
+                    return monitors[i];
+                }
+            }
+        }
+
+        nint fg = GetForegroundWindow();
+        if (fg != 0)
+        {
+            nint fgMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+            if (fgMon != 0)
+            {
+                for (int i = 0; i < monitors.Count; i++)
+                {
+                    if (monitors[i].Handle == fgMon)
+                    {
+                        return monitors[i];
+                    }
+                }
+            }
+        }
+
+        return monitors[0];
+    }
+
     /// <summary>
     /// Detects whether another user application (e.g. fullscreen game or video player) currently covers
     /// its entire monitor so Dynamic Island can step aside cleanly without obstructing fullscreen content.
     /// </summary>
-    public static bool IsAnotherAppFullscreen()
+    public static bool IsAnotherAppFullscreen() => IsAnotherAppFullscreenOnMonitor(0);
+
+    /// <summary>
+    /// Detects whether another user application is fullscreen on a specific monitor (or any monitor if targetMonitorHandle == 0).
+    /// </summary>
+    public static bool IsAnotherAppFullscreenOnMonitor(nint targetMonitorHandle)
     {
         nint fg = GetForegroundWindow();
         if (fg == 0 || fg == GetShellWindow() || fg == GetDesktopWindow())
@@ -614,13 +775,35 @@ internal static class NativeMethods
             }
         }
 
-        if (!GetWindowRect(fg, out RECT winRect))
+        nint hMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+        if (hMon == 0)
         {
             return false;
         }
 
-        nint hMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-        if (hMon == 0)
+        if (targetMonitorHandle != 0 && hMon != targetMonitorHandle)
+        {
+            return false;
+        }
+
+        if (SHQueryUserNotificationState(out int quns) == 0
+            && (quns == QUNS_RUNNING_D3D_FULL_SCREEN || quns == QUNS_PRESENTATION_MODE))
+        {
+            return true;
+        }
+
+        // Standard maximized desktop windows (e.g., Chrome/Edge/VS Code when taskbar auto-hides)
+        // still have WS_CAPTION + WS_THICKFRAME while IsZoomed == true; they are NOT true fullscreen.
+        const long wsCaption = 0x00C00000;
+        const long wsThickFrame = 0x00040000;
+        const int gwlStyle = -16;
+        long style = GetWindowLongPtr(fg, gwlStyle).ToInt64();
+        if (IsZoomed(fg) && (style & wsCaption) == wsCaption && (style & wsThickFrame) == wsThickFrame)
+        {
+            return false;
+        }
+
+        if (!GetWindowRect(fg, out RECT winRect))
         {
             return false;
         }
@@ -720,4 +903,63 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true, SetLastError = true)]
     public static extern nint GetProcAddress(nint hModule, string procName);
+
+    public delegate bool EnumWindowsProc(nint hWnd, nint lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsIconic(nint hWnd);
+
+    /// <summary>
+    /// Returns visible, uncloaked top-level window bounds in physical screen pixels, ordered top-to-bottom in Z-order.
+    /// Excludes windows belonging to the current process.
+    /// </summary>
+    public static List<System.Drawing.Rectangle> GetVisibleWindowRectsPx()
+    {
+        var result = new List<System.Drawing.Rectangle>();
+        uint selfPid = (uint)Environment.ProcessId;
+
+        EnumWindows((hwnd, lParam) =>
+        {
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+            {
+                return true;
+            }
+
+            _ = GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == selfPid)
+            {
+                return true;
+            }
+
+            if (DwmGetWindowAttributeInt(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+            {
+                return true;
+            }
+
+            RECT rc;
+            if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out rc, Marshal.SizeOf<RECT>()) != 0)
+            {
+                if (!GetWindowRect(hwnd, out rc))
+                {
+                    return true;
+                }
+            }
+
+            int w = rc.Right - rc.Left;
+            int h = rc.Bottom - rc.Top;
+            if (w >= 48 && h >= 48)
+            {
+                result.Add(new System.Drawing.Rectangle(rc.Left, rc.Top, w, h));
+            }
+
+            return true;
+        }, 0);
+
+        return result;
+    }
 }
