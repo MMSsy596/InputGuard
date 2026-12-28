@@ -16,7 +16,8 @@ public enum CaptureOverlayMode
     OcrRegion = 0,
     ColorPicker = 1,
     ScreenshotAnnotate = 2,
-    QrScan = 3
+    QrScan = 3,
+    RecordingRegion = 4
 }
 
 public sealed record PickedColorResult(string Hex, string RgbCss, System.Windows.Media.Color Color);
@@ -85,6 +86,7 @@ public partial class ScreenCaptureOverlayWindow : Window
     public event Action<OcrCapturedRegion>? OcrRegionCaptured;
     public event Action<OcrCapturedRegion>? QrRegionCaptured;
     public event Action<Bitmap>? AnnotateRegionCaptured;
+    public event Action<Rectangle?>? RecordingRegionSelected;
     public event Action<PickedColorResult, bool>? ColorPicked;
 
     public bool BeginCapture(CaptureOverlayMode mode)
@@ -110,15 +112,15 @@ public partial class ScreenCaptureOverlayWindow : Window
         try
         {
             var bmp = new Bitmap(_virtualWidthPx, _virtualHeightPx, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            _frozenBitmap = bmp;
             using (var g = Graphics.FromImage(bmp))
             {
                 g.CopyFromScreen(_virtualLeftPx, _virtualTopPx, 0, 0, new System.Drawing.Size(_virtualWidthPx, _virtualHeightPx), CopyPixelOperation.SourceCopy);
             }
 
-            _frozenBitmap = bmp;
             _frozenWidth = bmp.Width;
             _frozenHeight = bmp.Height;
-            FrozenScreenImage.Source = ConvertToBitmapSourceAndExtractBuffer(bmp, out _frozenBgraBytes, out _frozenStride);
+            FrozenScreenImage.Source = CreateFrozenSource(bmp, mode == CaptureOverlayMode.ColorPicker);
         }
         catch
         {
@@ -131,6 +133,12 @@ public partial class ScreenCaptureOverlayWindow : Window
             DimVeil.Visibility = Visibility.Visible;
             LoupeCard.Visibility = Visibility.Collapsed;
             TopHintText.Text = "🔍 Kéo chuột chọn vùng chữ cần đọc OCR • Nhấn Esc hoặc Chuột phải để hủy";
+        }
+        else if (mode == CaptureOverlayMode.RecordingRegion)
+        {
+            DimVeil.Visibility = Visibility.Visible;
+            LoupeCard.Visibility = Visibility.Collapsed;
+            TopHintText.Text = "Kéo chọn vùng quay trong một màn hình • Esc để hủy";
         }
         else if (mode == CaptureOverlayMode.ScreenshotAnnotate)
         {
@@ -182,8 +190,11 @@ public partial class ScreenCaptureOverlayWindow : Window
         return true;
     }
 
-    public void CancelAndHide()
+    public void CancelAndHide() => CompleteSelection(null);
+
+    private void CompleteSelection(Rectangle? region)
     {
+        bool selectingRegion = IsVisible && _mode == CaptureOverlayMode.RecordingRegion;
         _isDraggingSelection = false;
         ReleaseMouseCapture();
         if (IsVisible)
@@ -193,6 +204,7 @@ public partial class ScreenCaptureOverlayWindow : Window
 
         FrozenScreenImage.Source = null;
         DisposeFrozenBitmap();
+        if (selectingRegion) RecordingRegionSelected?.Invoke(region);
     }
 
     private void OnCanvasMouseLeftDown(object sender, MouseButtonEventArgs e)
@@ -324,7 +336,7 @@ public partial class ScreenCaptureOverlayWindow : Window
 
     private void OnCanvasMouseLeftUp(object sender, MouseButtonEventArgs e)
     {
-        if (_mode is not (CaptureOverlayMode.OcrRegion or CaptureOverlayMode.ScreenshotAnnotate or CaptureOverlayMode.QrScan)
+        if (_mode is not (CaptureOverlayMode.OcrRegion or CaptureOverlayMode.ScreenshotAnnotate or CaptureOverlayMode.QrScan or CaptureOverlayMode.RecordingRegion)
             || !_isDraggingSelection
             || _frozenBitmap is null)
         {
@@ -374,6 +386,12 @@ public partial class ScreenCaptureOverlayWindow : Window
         }
 
         CaptureOverlayMode completedMode = _mode;
+        if (completedMode == CaptureOverlayMode.RecordingRegion)
+        {
+            cropRect.Offset(_virtualLeftPx, _virtualTopPx);
+            CompleteSelection(cropRect);
+            return;
+        }
         Bitmap cropped = _frozenBitmap.Clone(cropRect, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         int screenLeftPx = _virtualLeftPx + cropRect.X;
         int screenTopPx = _virtualTopPx + cropRect.Y;
@@ -525,26 +543,24 @@ public partial class ScreenCaptureOverlayWindow : Window
         return (bx, by);
     }
 
-    private static BitmapSource ConvertToBitmapSourceAndExtractBuffer(Bitmap bmp, out byte[] bgraBytes, out int stride)
+    private BitmapSource CreateFrozenSource(Bitmap bmp, bool needLoupe)
     {
         var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
         BitmapData data = bmp.LockBits(rect, ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         try
         {
-            stride = data.Stride;
-            int totalBytes = stride * bmp.Height;
-            bgraBytes = new byte[totalBytes];
-            Marshal.Copy(data.Scan0, bgraBytes, 0, totalBytes);
+            int totalBytes = checked(data.Stride * bmp.Height);
+            // Chỉ kính lúp cần đọc màu từng điểm sau khi mở khóa bitmap.
+            if (needLoupe)
+            {
+                _frozenStride = data.Stride;
+                _frozenBgraBytes = new byte[totalBytes];
+                Marshal.Copy(data.Scan0, _frozenBgraBytes, 0, totalBytes);
+            }
 
             BitmapSource src = BitmapSource.Create(
-                bmp.Width,
-                bmp.Height,
-                96,
-                96,
-                PixelFormats.Bgra32,
-                null,
-                bgraBytes,
-                stride);
+                bmp.Width, bmp.Height, 96, 96, PixelFormats.Bgra32, null,
+                data.Scan0, totalBytes, data.Stride);
             src.Freeze();
             return src;
         }

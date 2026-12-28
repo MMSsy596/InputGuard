@@ -24,10 +24,10 @@ public sealed class LightweightTelemetrySampler
     private bool _hasBaseline;
     private int _lastCpuPercent;
 
-    public SystemHealthSnapshot Sample()
+    public SystemHealthSnapshot Sample(bool includeSystem = true, bool includeBattery = true)
     {
         int cpuPct = _lastCpuPercent;
-        if (NativeMethods.GetSystemTimes(out ulong curIdle, out ulong curKernel, out ulong curUser))
+        if (includeSystem && NativeMethods.GetSystemTimes(out ulong curIdle, out ulong curKernel, out ulong curUser))
         {
             if (_hasBaseline)
             {
@@ -51,7 +51,7 @@ public sealed class LightweightTelemetrySampler
         double usedGb = 0;
         double totalGb = 0;
         var mem = new NativeMethods.MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<NativeMethods.MEMORYSTATUSEX>() };
-        if (NativeMethods.GlobalMemoryStatusEx(ref mem) && mem.ullTotalPhys > 0)
+        if (includeSystem && NativeMethods.GlobalMemoryStatusEx(ref mem) && mem.ullTotalPhys > 0)
         {
             ramPct = Math.Clamp((int)mem.dwMemoryLoad, 0, 100);
             totalGb = Math.Round(mem.ullTotalPhys / (1024.0 * 1024.0 * 1024.0), 1);
@@ -61,7 +61,7 @@ public sealed class LightweightTelemetrySampler
         int batPct = 100;
         bool charging = true;
         bool hasBat = false;
-        if (NativeMethods.GetSystemPowerStatus(out var pwr))
+        if (includeBattery && NativeMethods.GetSystemPowerStatus(out var pwr))
         {
             hasBat = (pwr.BatteryFlag & 128) == 0 && pwr.BatteryLifePercent <= 100;
             batPct = hasBat ? pwr.BatteryLifePercent : 100;

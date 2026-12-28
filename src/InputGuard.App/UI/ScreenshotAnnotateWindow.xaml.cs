@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -21,7 +22,10 @@ public partial class ScreenshotAnnotateWindow : Window
         PixelateRedact
     }
 
-    private readonly Stack<Bitmap> _undoStack = new();
+    private const int MaxUndoSteps = 12;
+    private const long UndoBudgetBytes = 64L * 1024 * 1024;
+    private readonly LinkedList<(Rectangle Bounds, Bitmap Pixels)> _undoHistory = new();
+    private long _undoBytes;
     private Bitmap? _workingBitmap;
     private AnnotateTool _activeTool = AnnotateTool.Arrow;
     private System.Drawing.Color _activeColor = System.Drawing.Color.FromArgb(255, 239, 68, 68);
@@ -34,7 +38,10 @@ public partial class ScreenshotAnnotateWindow : Window
         InitializeComponent();
         Loaded += (_, _) => ApplyGlass();
         SizeChanged += (_, _) => ApplyGlass();
-        Closed += (_, _) => ClearBitmaps();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) ClearBitmaps();
+        };
         UpdateToolHighlight();
     }
 
@@ -83,65 +90,57 @@ public partial class ScreenshotAnnotateWindow : Window
     {
         if (_workingBitmap is null) return;
         _isDrawing = true;
-        _startPt = e.GetPosition(SurfaceGrid);
+        _startPt = ClampToSurface(e.GetPosition(SurfaceGrid));
         SurfaceGrid.CaptureMouse();
+
+        // Dùng lại hình xem trước trong suốt một lần kéo chuột.
+        LivePreviewCanvas.Children.Clear();
+        var strokeBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(_activeColor.R, _activeColor.G, _activeColor.B));
+        if (_activeTool == AnnotateTool.Arrow)
+        {
+            LivePreviewCanvas.Children.Add(new System.Windows.Shapes.Line
+            {
+                X1 = _startPt.X, Y1 = _startPt.Y,
+                X2 = _startPt.X, Y2 = _startPt.Y,
+                Stroke = strokeBrush,
+                StrokeThickness = 4,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            });
+            return;
+        }
+
+        LivePreviewCanvas.Children.Add(new System.Windows.Shapes.Rectangle
+        {
+            Width = 0,
+            Height = 0,
+            Stroke = _activeTool == AnnotateTool.PixelateRedact ? System.Windows.Media.Brushes.Cyan : strokeBrush,
+            StrokeThickness = _activeTool == AnnotateTool.Highlighter ? 0 : 3,
+            Fill = _activeTool switch
+            {
+                AnnotateTool.Highlighter => new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x66, _activeColor.R, _activeColor.G, _activeColor.B)),
+                AnnotateTool.PixelateRedact => new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x44, 0x0F, 0x17, 0x2A)),
+                _ => System.Windows.Media.Brushes.Transparent
+            }
+        });
     }
 
     private void OnSurfaceMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (!_isDrawing || _workingBitmap is null) return;
+        if (!_isDrawing || _workingBitmap is null || LivePreviewCanvas.Children.Count == 0) return;
 
-        System.Windows.Point cur = ClampToSurface(e.GetPosition(SurfaceGrid));
-        LivePreviewCanvas.Children.Clear();
-
-        var mediaCol = System.Windows.Media.Color.FromRgb(_activeColor.R, _activeColor.G, _activeColor.B);
-        var strokeBrush = new SolidColorBrush(mediaCol);
-
-        switch (_activeTool)
+        var cur = ClampToSurface(e.GetPosition(SurfaceGrid));
+        if (LivePreviewCanvas.Children[0] is System.Windows.Shapes.Line line)
         {
-            case AnnotateTool.Arrow:
-            {
-                var line = new System.Windows.Shapes.Line
-                {
-                    X1 = _startPt.X,
-                    Y1 = _startPt.Y,
-                    X2 = cur.X,
-                    Y2 = cur.Y,
-                    Stroke = strokeBrush,
-                    StrokeThickness = 4,
-                    StrokeStartLineCap = PenLineCap.Round,
-                    StrokeEndLineCap = PenLineCap.Round
-                };
-                LivePreviewCanvas.Children.Add(line);
-                break;
-            }
-
-            case AnnotateTool.Rectangle:
-            case AnnotateTool.Highlighter:
-            case AnnotateTool.PixelateRedact:
-            {
-                double x = Math.Min(_startPt.X, cur.X);
-                double y = Math.Min(_startPt.Y, cur.Y);
-                double w = Math.Max(2, Math.Abs(cur.X - _startPt.X));
-                double h = Math.Max(2, Math.Abs(cur.Y - _startPt.Y));
-
-                var rect = new System.Windows.Shapes.Rectangle
-                {
-                    Width = w,
-                    Height = h,
-                    Stroke = _activeTool == AnnotateTool.PixelateRedact ? System.Windows.Media.Brushes.Cyan : strokeBrush,
-                    StrokeThickness = _activeTool == AnnotateTool.Highlighter ? 0 : 3,
-                    Fill = _activeTool == AnnotateTool.Highlighter
-                        ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x66, _activeColor.R, _activeColor.G, _activeColor.B))
-                        : _activeTool == AnnotateTool.PixelateRedact
-                            ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x44, 0x0F, 0x17, 0x2A))
-                            : System.Windows.Media.Brushes.Transparent
-                };
-                Canvas.SetLeft(rect, x);
-                Canvas.SetTop(rect, y);
-                LivePreviewCanvas.Children.Add(rect);
-                break;
-            }
+            line.X2 = cur.X;
+            line.Y2 = cur.Y;
+        }
+        else if (LivePreviewCanvas.Children[0] is System.Windows.Shapes.Rectangle rect)
+        {
+            Canvas.SetLeft(rect, Math.Min(_startPt.X, cur.X));
+            Canvas.SetTop(rect, Math.Min(_startPt.Y, cur.Y));
+            rect.Width = Math.Max(2, Math.Abs(cur.X - _startPt.X));
+            rect.Height = Math.Max(2, Math.Abs(cur.Y - _startPt.Y));
         }
     }
 
@@ -158,9 +157,9 @@ public partial class ScreenshotAnnotateWindow : Window
             return;
         }
 
-        PushUndoSnapshot();
+        Rectangle dirty = PushUndoSnapshot(_workingBitmap, _startPt, endPt);
         CommitShapeToBitmap(_startPt, endPt);
-        RefreshImageFromWorkingBitmap();
+        RefreshImageFromWorkingBitmap(dirty);
     }
 
     private void CommitShapeToBitmap(System.Windows.Point p1, System.Windows.Point p2)
@@ -185,11 +184,12 @@ public partial class ScreenshotAnnotateWindow : Window
         {
             case AnnotateTool.Arrow:
             {
+                using var arrowCap = new AdjustableArrowCap(5.5f, 6.2f, isFilled: true);
                 using var pen = new System.Drawing.Pen(_activeColor, 4.2f)
                 {
                     StartCap = LineCap.Round,
                     EndCap = LineCap.Custom,
-                    CustomEndCap = new AdjustableArrowCap(5.5f, 6.2f, isFilled: true)
+                    CustomEndCap = arrowCap
                 };
                 g.DrawLine(pen, (float)p1.X, (float)p1.Y, (float)p2.X, (float)p2.Y);
                 break;
@@ -216,64 +216,94 @@ public partial class ScreenshotAnnotateWindow : Window
         Rectangle clipped = Rectangle.Intersect(region, new Rectangle(0, 0, bmp.Width, bmp.Height));
         if (clipped.Width <= 0 || clipped.Height <= 0) return;
 
-        using Graphics g = Graphics.FromImage(bmp);
-        for (int by = clipped.Top; by < clipped.Bottom; by += blockSize)
+        // Đọc một dòng mẫu cho mỗi dải khối, tránh tạo hàng nghìn cọ GDI cho vùng lớn.
+        int[] row = new int[clipped.Width];
+        BitmapData data = bmp.LockBits(clipped, ImageLockMode.ReadWrite, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
         {
-            for (int bx = clipped.Left; bx < clipped.Right; bx += blockSize)
+            for (int y = 0; y < clipped.Height; y += blockSize)
             {
-                int bw = Math.Min(blockSize, clipped.Right - bx);
-                int bh = Math.Min(blockSize, clipped.Bottom - by);
-                int sampleX = bx + (bw / 2);
-                int sampleY = by + (bh / 2);
-                System.Drawing.Color avg = bmp.GetPixel(sampleX, sampleY);
-                using var blockBrush = new SolidBrush(avg);
-                g.FillRectangle(blockBrush, bx, by, bw, bh);
+                int height = Math.Min(blockSize, clipped.Height - y);
+                int sampleY = y + height / 2;
+                Marshal.Copy(data.Scan0 + sampleY * data.Stride, row, 0, row.Length);
+                for (int x = 0; x < row.Length; x += blockSize)
+                {
+                    int width = Math.Min(blockSize, row.Length - x);
+                    Array.Fill(row, row[x + width / 2], x, width);
+                }
+
+                for (int dy = 0; dy < height; dy++)
+                {
+                    Marshal.Copy(row, 0, data.Scan0 + (y + dy) * data.Stride, row.Length);
+                }
             }
         }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
     }
 
-    private void PushUndoSnapshot()
+    private Rectangle PushUndoSnapshot(Bitmap bitmap, System.Windows.Point start, System.Windows.Point end)
     {
-        if (_workingBitmap is null) return;
-        while (_undoStack.Count >= 12)
+        // Tính cả phần đầu mũi tên, độ dày nét và các điểm ảnh khử răng cưa sát biên.
+        int padding = _activeTool == AnnotateTool.Arrow ? 36 : 4;
+        Rectangle bounds = Rectangle.FromLTRB(
+            Math.Max(0, (int)Math.Min(start.X, end.X) - padding),
+            Math.Max(0, (int)Math.Min(start.Y, end.Y) - padding),
+            Math.Min(bitmap.Width, (int)Math.Ceiling(Math.Max(start.X, end.X)) + padding),
+            Math.Min(bitmap.Height, (int)Math.Ceiling(Math.Max(start.Y, end.Y)) + padding));
+
+        long bytes = PixelBytes(bounds);
+        // Luôn cho phép hoàn tác bước mới nhất, kể cả khi một vùng vượt ngân sách.
+        while (_undoHistory.First is { } oldest &&
+               (_undoHistory.Count >= MaxUndoSteps || _undoBytes + bytes > UndoBudgetBytes))
         {
-            Bitmap oldest = _undoStack.Last();
-            var keep = _undoStack.Take(11).Reverse().ToList();
-            _undoStack.Clear();
-            foreach (var b in keep) _undoStack.Push(b);
-            oldest.Dispose();
+            _undoBytes -= PixelBytes(oldest.Value.Bounds);
+            oldest.Value.Pixels.Dispose();
+            _undoHistory.RemoveFirst();
         }
 
-        _undoStack.Push((Bitmap)_workingBitmap.Clone());
+        _undoHistory.AddLast((bounds, bitmap.Clone(bounds, bitmap.PixelFormat)));
+        _undoBytes += bytes;
+        return bounds;
     }
+
+    private static long PixelBytes(Rectangle bounds) => 4L * bounds.Width * bounds.Height;
 
     private void PerformUndo()
     {
-        if (_undoStack.Count == 0) return;
-        _workingBitmap?.Dispose();
-        _workingBitmap = _undoStack.Pop();
-        RefreshImageFromWorkingBitmap();
+        if (_workingBitmap is null || _undoHistory.Last is not { } last) return;
+        var (bounds, pixels) = last.Value;
+        using (Graphics graphics = Graphics.FromImage(_workingBitmap))
+        {
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            graphics.DrawImageUnscaled(pixels, bounds.Location);
+        }
+
+        _undoHistory.RemoveLast();
+        _undoBytes -= PixelBytes(bounds);
+        pixels.Dispose();
+        RefreshImageFromWorkingBitmap(bounds);
     }
 
-    private void RefreshImageFromWorkingBitmap()
+    private void RefreshImageFromWorkingBitmap(Rectangle? changed = null)
     {
         if (_workingBitmap is null) return;
-        var rect = new Rectangle(0, 0, _workingBitmap.Width, _workingBitmap.Height);
+        Rectangle rect = changed ?? new Rectangle(0, 0, _workingBitmap.Width, _workingBitmap.Height);
+        if (PreviewImage.Source is not WriteableBitmap preview)
+        {
+            preview = new WriteableBitmap(_workingBitmap.Width, _workingBitmap.Height, 96, 96, PixelFormats.Bgra32, null);
+            PreviewImage.Source = preview;
+        }
+
+        // Tái sử dụng ảnh xem trước và chỉ chuyển phần vừa vẽ hoặc hoàn tác sang WPF.
         BitmapData data = _workingBitmap.LockBits(rect, ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         try
         {
-            BitmapSource src = BitmapSource.Create(
-                _workingBitmap.Width,
-                _workingBitmap.Height,
-                96,
-                96,
-                PixelFormats.Bgra32,
-                null,
-                data.Scan0,
-                data.Stride * _workingBitmap.Height,
-                data.Stride);
-            src.Freeze();
-            PreviewImage.Source = src;
+            int length = checked((rect.Height - 1) * data.Stride + rect.Width * 4);
+            preview.WritePixels(new Int32Rect(0, 0, rect.Width, rect.Height),
+                data.Scan0, length, data.Stride, rect.X, rect.Y);
         }
         finally
         {
@@ -289,7 +319,6 @@ public partial class ScreenshotAnnotateWindow : Window
             {
                 System.Windows.Clipboard.SetImage(bmpSrc);
                 Hide();
-                ClearBitmaps();
                 CompletedToast?.Invoke("Đã chép ảnh đánh dấu vào Clipboard!");
             }
             catch
@@ -319,7 +348,6 @@ public partial class ScreenshotAnnotateWindow : Window
         {
             _workingBitmap.Save(dlg.FileName, ImageFormat.Png);
             Hide();
-            ClearBitmaps();
             CompletedToast?.Invoke($"Đã lưu ảnh: {Path.GetFileName(dlg.FileName)}");
         }
     }
@@ -362,7 +390,7 @@ public partial class ScreenshotAnnotateWindow : Window
     private void OnUndoClick(object sender, RoutedEventArgs e) => PerformUndo();
     private void OnCopyAndCloseClick(object sender, RoutedEventArgs e) => CopyToClipboardAndClose();
     private void OnSavePngClick(object sender, RoutedEventArgs e) => SavePngFile();
-    private void OnCloseClick(object sender, RoutedEventArgs e) { Hide(); ClearBitmaps(); }
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Hide();
 
     private void OnHeaderDrag(object sender, MouseButtonEventArgs e)
     {
@@ -375,7 +403,6 @@ public partial class ScreenshotAnnotateWindow : Window
         {
             e.Handled = true;
             Hide();
-            ClearBitmaps();
             return;
         }
 
@@ -403,10 +430,15 @@ public partial class ScreenshotAnnotateWindow : Window
     private void ClearBitmaps()
     {
         PreviewImage.Source = null;
-        while (_undoStack.Count > 0)
+        foreach (var entry in _undoHistory)
         {
-            _undoStack.Pop().Dispose();
+            entry.Pixels.Dispose();
         }
+        _undoHistory.Clear();
+        _undoBytes = 0;
+        _isDrawing = false;
+        SurfaceGrid.ReleaseMouseCapture();
+        LivePreviewCanvas.Children.Clear();
 
         if (_workingBitmap is not null)
         {

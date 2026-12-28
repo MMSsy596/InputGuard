@@ -34,6 +34,7 @@
               MouseLeave="OnIslandMouseLeave">
             <Grid.RenderTransform>
                 <TransformGroup>
+                    <ScaleTransform x:Name="MorphScale" />
                     <ScaleTransform x:Name="CapsuleScale" ScaleX="1" ScaleY="1" />
                     <TranslateTransform x:Name="CapsuleTranslate" X="0" Y="0" />
                 </TransformGroup>
@@ -149,7 +150,10 @@
                           VerticalAlignment="Center"
                           RenderTransformOrigin="0.5,0.5">
                         <Grid.RenderTransform>
-                            <TranslateTransform x:Name="ContentStageSlide" Y="0" />
+                            <TransformGroup>
+                                <TranslateTransform x:Name="ContentStageSlide" Y="0" />
+                                <ScaleTransform x:Name="ContentCounterScale" />
+                            </TransformGroup>
                         </Grid.RenderTransform>
 
                         <!-- 1. COMPACT PILL (Idle / Live Music / Pomodoro) -->
@@ -288,9 +292,13 @@
                                         ClipToBounds="True">
                                     <Border x:Name="HudFillBar"
                                             HorizontalAlignment="Left"
-                                            Width="90"
+                                            Width="158"
                                             CornerRadius="3.75"
-                                            Background="{DynamicResource PrimaryButtonGradientBrush}" />
+                                            Background="{DynamicResource PrimaryButtonGradientBrush}">
+                                        <Border.RenderTransform>
+                                            <ScaleTransform x:Name="HudFillScale" ScaleX="0.57" />
+                                        </Border.RenderTransform>
+                                    </Border>
                                 </Border>
                             </Grid>
 

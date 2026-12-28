@@ -1,0 +1,46 @@
+<Window x:Class="InputGuard.App.UI.RecorderWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="InputGuard — Quay màn hình và ghi âm"
+        Width="570" SizeToContent="Height" ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource BgCardBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="22,16,22,22">
+            <DockPanel Margin="0,0,0,14">
+                <TextBlock x:Name="ClockText" DockPanel.Dock="Right" Text="00:00:00" FontFamily="Consolas" FontSize="21" VerticalAlignment="Center"/>
+                <TextBlock Text="Quay màn hình &amp; ghi âm" FontSize="21" FontWeight="SemiBold"/>
+            </DockPanel>
+            <StackPanel x:Name="Settings">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Làm mới nguồn" Click="OnRefresh" Margin="10,0,0,0" Style="{StaticResource SecondaryButtonStyle}"/>
+                    <ComboBox x:Name="Mode" SelectionChanged="OnModeChanged" AutomationProperties.Name="Chế độ ghi">
+                        <ComboBoxItem Tag="window">Cửa sổ ứng dụng</ComboBoxItem>
+                        <ComboBoxItem Tag="monitor">Toàn màn hình</ComboBoxItem>
+                        <ComboBoxItem Tag="crop">Vùng tự chọn</ComboBoxItem>
+                        <ComboBoxItem Tag="audio">Chỉ ghi âm</ComboBoxItem>
+                    </ComboBox>
+                </DockPanel>
+                <StackPanel x:Name="VideoPanel" Margin="0,10,0,0">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" x:Name="PreviewButton" Content="Xem trước" Margin="10,0,0,0" Click="OnPreview" Style="{StaticResource SecondaryButtonStyle}"/>
+                        <Button x:Name="RegionButton" Content="Kéo chọn vùng quay" Click="OnSelectRegion" Style="{StaticResource SecondaryButtonStyle}"/>
+                        <ComboBox x:Name="Picture" DisplayMemberPath="Name" SelectionChanged="OnPictureChanged" AutomationProperties.Name="Nguồn hình"/>
+                    </DockPanel>
+                    <Image x:Name="PreviewImage" MaxHeight="175" Stretch="Uniform" Margin="0,8,0,0" Visibility="Collapsed"/>
+                </StackPanel>
+                <TextBlock Margin="0,16,0,6" FontWeight="SemiBold" Text="Âm thanh ứng dụng hoặc thiết bị phát"/>
+                <ComboBox x:Name="Sound" DisplayMemberPath="Name" AutomationProperties.Name="Âm thanh ứng dụng hoặc thiết bị phát"/>
+                <TextBlock Margin="0,5,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"
+                           Text="Chọn ứng dụng để thu tiếng của tiến trình đó và các tiến trình con. Chọn loa để thu mọi âm thanh phát qua thiết bị."/>
+                <TextBlock Margin="0,12,0,6" FontWeight="SemiBold" Text="Micro"/>
+                <ComboBox x:Name="Microphone" DisplayMemberPath="Name" AutomationProperties.Name="Micro"/>
+            </StackPanel>
+            <TextBlock x:Name="Status" Margin="0,14" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
+            <UniformGrid Columns="2">
+                <Button x:Name="ActionButton" Margin="0,0,5,0" Content="● Bắt đầu ghi" Click="OnAction" Style="{StaticResource PrimaryButtonStyle}"/>
+                <Button x:Name="StopButton" Margin="5,0,0,0" Content="Dừng và lưu" Click="OnStop" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}"/>
+            </UniformGrid>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

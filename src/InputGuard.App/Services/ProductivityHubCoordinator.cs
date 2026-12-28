@@ -58,6 +58,7 @@ public sealed class ProductivityHubCoordinator : IDisposable
     private CommandPaletteWindow? _commandPaletteWindow;
     private MediaControlPopupWindow? _mediaControlPopupWindow;
     private QrToolWindow? _qrToolWindow;
+    private RecorderWindow? _recorder;
 
     private readonly DispatcherTimer _pomodoroTimer;
     private readonly DispatcherTimer _alarmRingTimer;
@@ -446,13 +447,6 @@ public sealed class ProductivityHubCoordinator : IDisposable
         win.QrRegionCaptured += OnQrRegionCaptured;
         win.AnnotateRegionCaptured += OnAnnotateRegionCaptured;
         win.ColorPicked += OnColorPicked;
-        win.IsVisibleChanged += (_, _) =>
-        {
-            if (!win.IsVisible)
-            {
-                MemoryOptimizer.TrimWorkingSetThrottled();
-            }
-        };
         _captureOverlayWindow = win;
         return win;
     }
@@ -466,13 +460,6 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
         var win = new ScreenshotAnnotateWindow();
         win.CompletedToast += msg => ShowAppToast(msg, null, "📸", 2200);
-        win.IsVisibleChanged += (_, _) =>
-        {
-            if (!win.IsVisible)
-            {
-                MemoryOptimizer.TrimWorkingSetThrottled();
-            }
-        };
         _annotateWindow = win;
         return win;
     }
@@ -862,6 +849,7 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
         if (_coordinator.IsLocked)
         {
+            CloseRecorder();
             StopTimerAlarm(restoreResting: false);
             _widgetTelemetryTimer.Stop();
             HideAllProductivityOverlays();
@@ -916,11 +904,9 @@ public sealed class ProductivityHubCoordinator : IDisposable
         }
 
         AppearanceConfig app = ThemeManager.CurrentAppearance;
-        bool needFastCpuRam = app.IslandWidgetMode == IslandIdleWidgetMode.SystemCpuRam
-            || (app.EnableDesktopWidget && app.DesktopWidgetStyle is DesktopWidgetPreset.SystemPulse or DesktopWidgetPreset.BentoAllInOne);
-
-        bool needClockOnly = app.IslandWidgetMode is IslandIdleWidgetMode.DigitalClock or IslandIdleWidgetMode.ClockAndBattery
-            || app.EnableDesktopWidget;
+        bool needFastCpuRam = NeedsSystemMetrics(app);
+        bool needClockOnly = app.EnableDesktopWidget || (_coordinator.CurrentConfig.Productivity.Island.EnableDynamicIsland
+            && app.IslandWidgetMode is IslandIdleWidgetMode.DigitalClock or IslandIdleWidgetMode.ClockAndBattery);
 
         if (!needFastCpuRam && !needClockOnly)
         {
@@ -936,11 +922,17 @@ public sealed class ProductivityHubCoordinator : IDisposable
         }
     }
 
+    private bool NeedsSystemMetrics(AppearanceConfig app) =>
+        (_coordinator.CurrentConfig.Productivity.Island.EnableDynamicIsland && app.IslandWidgetMode == IslandIdleWidgetMode.SystemCpuRam)
+        || (app.EnableDesktopWidget && app.DesktopWidgetStyle is DesktopWidgetPreset.SystemPulse or DesktopWidgetPreset.BentoAllInOne);
+
     public void RefreshWidgetAndIslandTelemetry()
     {
         if (_coordinator.IsLocked) return;
 
-        SystemHealthSnapshot snap = _telemetrySampler.Sample();
+        AppearanceConfig app = ThemeManager.CurrentAppearance;
+        bool needBattery = app.EnableDesktopWidget || app.IslandWidgetMode == IslandIdleWidgetMode.ClockAndBattery;
+        SystemHealthSnapshot snap = _telemetrySampler.Sample(NeedsSystemMetrics(app), needBattery);
         foreach (var island in _dynamicIslandWindows)
         {
             island.UpdateIdleWidgetTelemetry(snap);
@@ -1125,6 +1117,22 @@ public sealed class ProductivityHubCoordinator : IDisposable
 
         nint prevFg = NativeMethods.GetForegroundWindow();
         hub.PresentHub(prevFg, snippetsTab);
+    }
+
+    public void OpenRecorder(string source)
+    {
+        if (_coordinator.IsLocked) return;
+        if (_recorder == null)
+        {
+            _recorder = new RecorderWindow(EnsureCaptureOverlayWindow, () => _coordinator.IsLocked);
+            _recorder.Closed += (_, _) => _recorder = null;
+        }
+        _recorder.Present(source);
+    }
+
+    private void CloseRecorder()
+    {
+        _recorder?.StopAndClose();
     }
 
     public void BeginScreenshotAnnotateCapture()
@@ -1745,6 +1753,9 @@ public sealed class ProductivityHubCoordinator : IDisposable
             new("widget_style", "✦", "Đổi kiểu bố cục Widget màn hình nền (StandBy / System / Vinyl / Bento)", "Chuyển đổi nhanh giữa 4 phong cách hiển thị Widget trên mặt bàn", "Style", "widget style layout kieu bo cuc vinyl clock", CycleDesktopWidgetStyleAsync),
             new("audio_switch", "🎧", "Chuyển đổi nhanh Loa ngoài ↔ Tai nghe", "Đổi thiết bị phát âm thanh mặc định của Windows chỉ với 1 chạm", "Audio Out", "audio speaker headphone loa tai nghe bluetooth doi loa", () => { CycleAudioOutputDevice(); return Task.CompletedTask; }),
             new("mic_mute", "🎙️", micTitle, "Khóa/mở thu âm toàn cục kèm đèn báo 🎙️✕ trên Dynamic Island", prod.MicMuteHotkey.ToDisplayString(), "mic microphone mute tat mic hop online zoom meet", () => { ToggleMicrophoneMute(); return Task.CompletedTask; }),
+            new("record", "⏺", "Quay cửa sổ ứng dụng & ghi âm", "Chọn cửa sổ đang mở, vùng quay hoặc mic", "Ứng dụng", "quay app ghi am cua so mic record capture video audio", () => { OpenRecorder("window"); return Task.CompletedTask; }),
+            new("record_display", "⏺", "Quay toàn màn hình", "Chọn màn hình và thu tiếng hệ thống hoặc mic", "Màn hình", "quay man hinh record monitor desktop fullscreen", () => { OpenRecorder("monitor"); return Task.CompletedTask; }),
+            new("record_audio", "🎙", "Chỉ ghi âm", "Chọn tiếng ứng dụng, loa hoặc micro", "Âm thanh", "ghi am mic record audio", () => { OpenRecorder("audio"); return Task.CompletedTask; }),
             new("snap_shot", "📸", "Chụp màn hình Đánh dấu & Che mờ nhạy cảm", "Vẽ mũi tên, khung chữ nhật, bút dạ quang hoặc Pixelate che mật khẩu", prod.ScreenshotAnnotateHotkey.ToDisplayString(), "screenshot annotate chup man hinh ve mui ten che mo blur", () => { BeginScreenshotAnnotateCapture(); return Task.CompletedTask; }),
             new("ocr", "🔍", "Chụp vùng màn hình đọc chữ OCR", "Khoanh vùng bất kỳ trên màn hình để lấy văn bản vào Clipboard", prod.ScreenOcrHotkey.ToDisplayString(), "ocr text chu chup anh scan", () => { BeginScreenOcrCapture(); return Task.CompletedTask; }),
             new("qr_scan", "📷", "Quét mã QR trên màn hình (Kéo vùng / Chọn cửa sổ)", "Kéo chọn vùng hoặc click vào cửa sổ/tab chứa mã QR để Copy hoặc Mở link", "QR Scan", "qr quet ma scan barcode link copy mo", () => { BeginQrScreenScan(); return Task.CompletedTask; }),
@@ -1827,6 +1838,7 @@ public sealed class ProductivityHubCoordinator : IDisposable
             }
         }
         _clipboardActionWindows.Clear();
+        CloseRecorder();
         _snippetExpander.Dispose();
         _powerNetService.Dispose();
         _customPopupInterceptor.Dispose();

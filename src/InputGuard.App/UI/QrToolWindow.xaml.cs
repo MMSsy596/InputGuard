@@ -16,6 +16,10 @@ public partial class QrToolWindow : Window
 
     private readonly ClipboardMonitorService _clipboardService;
     private bool _suppressDeactivateClose;
+    private readonly System.Windows.Threading.DispatcherTimer _previewTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(150)
+    };
 
     public event Action? ScanScreenRequested;
 
@@ -23,6 +27,11 @@ public partial class QrToolWindow : Window
     {
         _clipboardService = clipboardService ?? throw new ArgumentNullException(nameof(clipboardService));
         InitializeComponent();
+        _previewTimer.Tick += (_, _) => UpdateGeneratorPreview();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) _previewTimer.Stop();
+        };
 
         Loaded += (_, _) => ApplyGlass();
         SizeChanged += (_, _) =>
@@ -81,6 +90,7 @@ public partial class QrToolWindow : Window
 
     private void SelectTab(bool isGenerateTab)
     {
+        if (!isGenerateTab) _previewTimer.Stop();
         ScanResultsPage.Visibility = isGenerateTab ? Visibility.Collapsed : Visibility.Visible;
         GeneratorPage.Visibility = isGenerateTab ? Visibility.Visible : Visibility.Collapsed;
 
@@ -238,8 +248,9 @@ public partial class QrToolWindow : Window
         return card;
     }
 
-    private void UpdateGeneratorPreview()
+    private void UpdateGeneratorPreview(bool defer = false)
     {
+        _previewTimer.Stop();
         string raw = QrGeneratorInputBox.Text;
         int byteCount = Encoding.UTF8.GetByteCount(raw);
         QrByteCountText.Text = $"{byteCount} / {QrCodeMatrix.MaxByteCapacity} bytes";
@@ -264,6 +275,18 @@ public partial class QrToolWindow : Window
             QrGeneratorPlaceholderText.Visibility = Visibility.Visible;
             CopyQrImageBtn.IsEnabled = false;
             SaveQrPngBtn.IsEnabled = false;
+            return;
+        }
+
+        if (defer)
+        {
+            // Ẩn mã cũ ngay để tránh quét nhầm trong lúc người dùng vẫn đang nhập.
+            QrPreviewImage.Source = null;
+            QrPreviewWhiteCard.Visibility = Visibility.Collapsed;
+            QrGeneratorPlaceholderText.Visibility = Visibility.Collapsed;
+            CopyQrImageBtn.IsEnabled = false;
+            SaveQrPngBtn.IsEnabled = false;
+            _previewTimer.Start();
             return;
         }
 
@@ -299,7 +322,7 @@ public partial class QrToolWindow : Window
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => DismissAnimated();
 
-    private void OnGeneratorInputChanged(object sender, TextChangedEventArgs e) => UpdateGeneratorPreview();
+    private void OnGeneratorInputChanged(object sender, TextChangedEventArgs e) => UpdateGeneratorPreview(defer: true);
 
     private void OnPasteInputClick(object sender, RoutedEventArgs e)
     {

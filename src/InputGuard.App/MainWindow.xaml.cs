@@ -783,6 +783,24 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnRecorderMenuClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button button && button.ContextMenu is { } menu)
+        {
+            menu.PlacementTarget = button;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+    }
+
+    private void OnRecorderSourceClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: string source })
+        {
+            _productivityHub?.OpenRecorder(source);
+        }
+    }
+
     private void OnLaunchScreenshotAnnotateClick(object sender, RoutedEventArgs e)
     {
         Hide();

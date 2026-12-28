@@ -21,6 +21,7 @@ public sealed class ClipboardMonitorService : IDisposable
     private uint _fmtCanIncludeHistory;
     private uint _fmtViewerIgnore;
 
+    private int _writeVersion;
     private long _suppressSelfCaptureUntilTickMs;
     private string? _lastSelfWrittenText;
 
@@ -65,10 +66,7 @@ public sealed class ClipboardMonitorService : IDisposable
             return;
         }
 
-        Interlocked.Exchange(ref _suppressSelfCaptureUntilTickMs, Environment.TickCount64 + 750);
-        _lastSelfWrittenText = text;
-
-        TrySetSystemClipboardText(text);
+        if (!await TryWriteTextAsync(text, 750)) return;
 
         if (recordInHistory && _coordinator.CurrentConfig.Productivity.EnableClipboardHistory)
         {
@@ -86,18 +84,17 @@ public sealed class ClipboardMonitorService : IDisposable
             return;
         }
 
-        Interlocked.Exchange(ref _suppressSelfCaptureUntilTickMs, Environment.TickCount64 + 900);
-        _lastSelfWrittenText = text;
-
-        if (!TrySetSystemClipboardText(text))
+        if (!await TryWriteTextAsync(text, 900))
         {
             return;
         }
 
         if (targetHwnd != 0 && NativeMethods.IsWindowVisible(targetHwnd))
         {
+            uint sequence = NativeMethods.GetClipboardSequenceNumber();
             WindowFocusHelper.ForceForegroundWindow(targetHwnd);
             await Task.Delay(65);
+            if (!CanPaste(sequence, targetHwnd)) return;
             WindowUtilityService.SendCtrlV();
         }
     }
@@ -134,37 +131,40 @@ public sealed class ClipboardMonitorService : IDisposable
             return;
         }
 
-        WindowUtilityService.SendBackspaces(backspaceCount);
-
         bool isSingleLineShort = expandedContent.Length <= 220
             && !expandedContent.Contains('\n')
             && !expandedContent.Contains('\r');
 
         if (isSingleLineShort)
         {
+            WindowUtilityService.SendBackspaces(backspaceCount);
             WindowUtilityService.SendUnicodeString(expandedContent);
             return;
         }
 
-        Interlocked.Exchange(ref _suppressSelfCaptureUntilTickMs, Environment.TickCount64 + 1400);
-        _lastSelfWrittenText = expandedContent;
+        nint target = NativeMethods.GetForegroundWindow();
+        if (target == 0 || !await TryWriteTextAsync(expandedContent, 1400)) return;
 
-        if (!TrySetSystemClipboardText(expandedContent))
+        uint sequence = NativeMethods.GetClipboardSequenceNumber();
+        if (CanPaste(sequence, target))
         {
-            return;
+            WindowUtilityService.SendBackspaces(backspaceCount);
+            await Task.Delay(25);
+            if (CanPaste(sequence, target)) WindowUtilityService.SendCtrlV();
+            await Task.Delay(180);
         }
 
-        await Task.Delay(25);
-        WindowUtilityService.SendCtrlV();
-
-        if (!string.IsNullOrEmpty(previousText) && !string.Equals(previousText, expandedContent, StringComparison.Ordinal))
+        // Không ghi đè nội dung mới mà người dùng vừa sao chép trong lúc chờ dán.
+        if (!string.IsNullOrEmpty(previousText) && previousText != expandedContent
+            && NativeMethods.GetClipboardSequenceNumber() == sequence)
         {
-            await Task.Delay(180);
-            Interlocked.Exchange(ref _suppressSelfCaptureUntilTickMs, Environment.TickCount64 + 900);
-            _lastSelfWrittenText = previousText;
-            TrySetSystemClipboardText(previousText);
+            await TryWriteTextAsync(previousText, 900);
         }
     }
+
+    private bool CanPaste(uint sequence, nint target) =>
+        !_coordinator.IsLocked && NativeMethods.GetForegroundWindow() == target
+        && NativeMethods.GetClipboardSequenceNumber() == sequence;
 
     public static string TryGetCurrentClipboardText()
     {
@@ -180,25 +180,34 @@ public sealed class ClipboardMonitorService : IDisposable
         }
     }
 
-    private static bool TrySetSystemClipboardText(string text)
+    private async Task<bool> TryWriteTextAsync(string text, int suppressionMs)
     {
+        int version = ++_writeVersion;
+        uint sequence = NativeMethods.GetClipboardSequenceNumber();
+        var data = new System.Windows.Forms.DataObject();
+        data.SetText(text);
         for (int attempt = 0; attempt < 4; attempt++)
         {
+            if (_coordinator.IsLocked || version != _writeVersion
+                || NativeMethods.GetClipboardSequenceNumber() != sequence) return false;
+
             try
             {
-                System.Windows.Clipboard.SetDataObject(text, copy: true);
+                // Tắt cơ chế chờ đồng bộ của Clipboard, thử lại trên cùng luồng STA sau khi nhường UI.
+                System.Windows.Forms.Clipboard.SetDataObject(data, true, 0, 0);
+                _lastSelfWrittenText = text;
+                Interlocked.Exchange(ref _suppressSelfCaptureUntilTickMs, Environment.TickCount64 + suppressionMs);
                 return true;
             }
-            catch (COMException)
+            catch (ExternalException) when (attempt < 3)
             {
-                Thread.Sleep(25);
+                await Task.Delay(25);
             }
             catch
             {
                 return false;
             }
         }
-
         return false;
     }
 
@@ -274,6 +283,7 @@ public sealed class ClipboardMonitorService : IDisposable
 
     public void Dispose()
     {
+        _writeVersion++;
         if (_hwndSource is not null)
         {
             if (_listenerAdded && _hwndSource.Handle != 0)

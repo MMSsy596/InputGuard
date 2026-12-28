@@ -158,13 +158,6 @@ public partial class App : System.Windows.Application
             $"PID={Environment.ProcessId}, autoStart={isAutoStart}, phase={_coordinator.Phase}, hookActive={_inputFilterService.IsActive}, exe={Environment.ProcessPath}");
         SyncWindowsWithLockState(initialLaunch: true, isAutoStart: isAutoStart);
         await _productivityHub.InitializeAsyncServices();
-
-        // Compact cold-startup JIT/XAML buffers once steady-state is reached
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(1800);
-            MemoryOptimizer.TrimWorkingSetThrottled(minIntervalMs: 0);
-        });
     }
 
     // ==================== LAZY SHELL & SECURITY WINDOWS ====================
@@ -209,16 +202,6 @@ public partial class App : System.Windows.Application
                 _trayService.ShowBalloon(
                     "InputGuard đang chạy ngầm",
                     $"Nhấn {lockKey} để khóa nhanh, hoặc {settingsKey} để mở Cài đặt.");
-            }
-
-            MemoryOptimizer.TrimWorkingSetThrottled();
-        };
-
-        win.IsVisibleChanged += (_, _) =>
-        {
-            if (!win.IsVisible)
-            {
-                MemoryOptimizer.TrimWorkingSetThrottled();
             }
         };
 

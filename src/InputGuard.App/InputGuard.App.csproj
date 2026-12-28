@@ -2,6 +2,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\InputGuard.Core\InputGuard.Core.csproj" />
+    <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
+    <PackageReference Include="TqkLibrary.FFmpeg.Gpl3.Tools.Win.x64" Version="8.1.2.21" GeneratePathProperty="true" ExcludeAssets="all" />
+    <PackageReference Include="TqkLibrary.FFmpeg.Gpl3.Native.Win.x64" Version="8.1.2.21" GeneratePathProperty="true" ExcludeAssets="all" />
+    <Content Include="$(PkgTqkLibrary_FFmpeg_Gpl3_Tools_Win_x64)/runtimes/win-x64/native/ffmpeg.exe;$(PkgTqkLibrary_FFmpeg_Gpl3_Native_Win_x64)/runtimes/win-x64/native/*.dll;$(PkgTqkLibrary_FFmpeg_Gpl3_Tools_Win_x64)/docs/LICENSE.txt;$(PkgTqkLibrary_FFmpeg_Gpl3_Tools_Win_x64)/docs/README.md"
+             Link="Recorder/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Resource Include="Assets\InputGuard.ico" />
   </ItemGroup>
 

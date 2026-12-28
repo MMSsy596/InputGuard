@@ -432,6 +432,16 @@
                             <WrapPanel>
                                 <Button Content="🏝️ Bung Dynamic Island" Style="{StaticResource PrimaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnExpandDynamicIslandNowClick" />
                                 <Button Content="⚡ Thanh lệnh &amp; Máy tính" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnLaunchCommandPaletteClick" />
+                                <Button Content="⏺ Quay màn hình &amp; ghi âm ▾" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnRecorderMenuClick">
+                                    <Button.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Quay cửa sổ ứng dụng" Click="OnRecorderSourceClick" Tag="window" />
+                                            <MenuItem Header="Quay toàn màn hình" Click="OnRecorderSourceClick" Tag="monitor" />
+                                            <MenuItem Header="Quay vùng tự chọn" Click="OnRecorderSourceClick" Tag="crop" />
+                                            <MenuItem Header="Chỉ ghi âm" Click="OnRecorderSourceClick" Tag="audio" />
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
+                                </Button>
                                 <Button Content="📸 Chụp vẽ &amp; Che mờ" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnLaunchScreenshotAnnotateClick" />
                                 <Button Content="📋 Clipboard &amp; Gõ tắt" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnLaunchClipboardHubClick" />
                                 <Button Content="🔍 Chụp vùng đọc chữ OCR" Style="{StaticResource SecondaryButtonStyle}" Padding="13,8" FontSize="13" Margin="0,0,8,8" Click="OnLaunchOcrClick" />

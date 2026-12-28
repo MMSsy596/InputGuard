@@ -53,8 +53,6 @@ public partial class DynamicIslandWindow : Window
     private string _renderedQuickActionsFingerprint = string.Empty;
     private int _pageTransitionToken;
     private bool _isCardHorizontalSwipeActive;
-    private double _lastAppliedW = -1.0;
-    private double _lastAppliedH = -1.0;
     private double _lastAppliedR = -1.0;
 
     private static T WithHighRefresh<T>(T timeline) where T : Timeline
@@ -95,7 +93,6 @@ public partial class DynamicIslandWindow : Window
     private SpringValue _scaleYSpring = new(1.0, stiffness: 520, damping: 24);
     private SpringValue _offsetXSpring = new(0.0, stiffness: 460, damping: 22);
     private SpringValue _offsetYSpring = new(0.0, stiffness: 460, damping: 22);
-    private SpringValue _hudFillWidthSpring = new(90.0, stiffness: 480, damping: 32);
 
     private bool _isPhysicsLoopAttached;
     private double _lastFrameTimeSec;
@@ -590,7 +587,6 @@ public partial class DynamicIslandWindow : Window
         }
 
         double targetBarW = Math.Max(5.0, 158.0 * (vol.IsMuted ? 0 : vol.VolumePercent) / 100.0);
-        _hudFillWidthSpring.SetTarget(targetBarW);
 
         // Overscroll boundary rubber-band nudge at 0% or 100%
         if (vol.VolumePercent is 0 or 100)
@@ -603,15 +599,29 @@ public partial class DynamicIslandWindow : Window
             return;
         }
 
-        if (_visualState == IslandVisualState.ExpandedDeck)
+        ShowOrRefreshHud(targetBarW);
+    }
+
+    private void ShowOrRefreshHud(double targetWidth)
+    {
+        if (_visualState == IslandVisualState.ExpandedDeck) return;
+
+        if (_visualState != IslandVisualState.HudGauge)
         {
-            EnsurePhysicsLoopRunning();
-            return;
+            MorphToPanel(IslandVisualState.HudGauge, targetCornerRadius: 22, playContentFade: true, playRimWave: false);
         }
 
-        bool firstEnter = _visualState != IslandVisualState.HudGauge;
-        MorphToPanel(IslandVisualState.HudGauge, targetCornerRadius: 22, playContentFade: firstEnter, playRimWave: false);
-        EnsurePhysicsLoopRunning();
+        // Kéo trực tiếp bám sát con trỏ. Khi dùng phím, WPF nội suy từ mức đang hiển thị.
+        double current = HudFillScale.ScaleX;
+        double target = Math.Clamp(targetWidth / HudFillBar.Width, 0.025, 1.0);
+        HudFillScale.ScaleX = target;
+        DoubleAnimation? animation = _isScrubbingHudTrack ? null : WithHighRefresh(
+            new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(145))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            });
+        HudFillScale.BeginAnimation(ScaleTransform.ScaleXProperty, animation);
         RestartAutoCollapseTimer(1700);
     }
 
@@ -642,23 +652,13 @@ public partial class DynamicIslandWindow : Window
         IslandDropShadow.Color = ResolveEffectiveShadowColor(new RgbTriplet(0xF5, 0x9E, 0x0B));
 
         double targetBarW = Math.Max(6.0, 158.0 * bright.BrightnessPercent / 100.0);
-        _hudFillWidthSpring.SetTarget(targetBarW);
 
         if (bright.BrightnessPercent is <= 5 or 100)
         {
             TriggerBoundaryOvershoot(bright.BrightnessPercent == 100 ? +1 : -1);
         }
 
-        if (_visualState == IslandVisualState.ExpandedDeck)
-        {
-            EnsurePhysicsLoopRunning();
-            return;
-        }
-
-        bool firstEnter = _visualState != IslandVisualState.HudGauge;
-        MorphToPanel(IslandVisualState.HudGauge, targetCornerRadius: 22, playContentFade: firstEnter, playRimWave: false);
-        EnsurePhysicsLoopRunning();
-        RestartAutoCollapseTimer(1700);
+        ShowOrRefreshHud(targetBarW);
     }
 
     public void ShowBriefToast(string title, string? body = null, string icon = "✨", int durationMs = 2200, bool recordInFeed = true)
@@ -1285,8 +1285,12 @@ public partial class DynamicIslandWindow : Window
             _scaleXSpring.AddImpulse(0.55);
         }
 
+        // Bố trí nội dung một lần theo kích thước đích, rồi co giãn lớp vỏ khi chuyển trạng thái.
+        CapsuleBorder.Width = desiredW;
+        CapsuleBorder.Height = desiredH;
         _widthSpring.SetTarget(desiredW);
         _heightSpring.SetTarget(desiredH);
+        ApplyMorphScale();
         EnsurePhysicsLoopRunning();
 
         if (playContentFade)
@@ -1331,6 +1335,17 @@ public partial class DynamicIslandWindow : Window
         }
     }
 
+    private void ApplyMorphScale()
+    {
+        double sx = Math.Max(80, _widthSpring.Position) / _widthSpring.Target;
+        double sy = Math.Max(26, _heightSpring.Position) / _heightSpring.Target;
+        MorphScale.ScaleX = sx;
+        MorphScale.ScaleY = sy;
+        // Bù tỷ lệ để chữ, ảnh và vùng tương tác bên trong giữ đúng kích thước.
+        ContentCounterScale.ScaleX = 1 / sx;
+        ContentCounterScale.ScaleY = 1 / sy;
+    }
+
     private void OnPhysicsRenderingFrame(object? sender, EventArgs e)
     {
         double nowSec = _physicsClock.Elapsed.TotalSeconds;
@@ -1354,23 +1369,9 @@ public partial class DynamicIslandWindow : Window
         anyMoving |= _scaleYSpring.Step(dt);
         anyMoving |= _offsetXSpring.Step(dt);
         anyMoving |= _offsetYSpring.Step(dt);
-        anyMoving |= _hudFillWidthSpring.Step(dt);
 
-        double nextW = Math.Max(80.0, _widthSpring.Position);
-        if (Math.Abs(nextW - _lastAppliedW) > 0.05)
-        {
-            _lastAppliedW = nextW;
-            CapsuleBorder.Width = nextW;
-        }
-
-        double nextH = Math.Max(26.0, _heightSpring.Position);
-        if (Math.Abs(nextH - _lastAppliedH) > 0.05)
-        {
-            _lastAppliedH = nextH;
-            CapsuleBorder.Height = nextH;
-        }
-
-        double nextR = Math.Max(10.0, Math.Min(_cornerSpring.Position, nextH * 0.5));
+        ApplyMorphScale();
+        double nextR = Math.Max(10.0, Math.Min(_cornerSpring.Position, _heightSpring.Target * 0.5));
         if (Math.Abs(nextR - _lastAppliedR) > 0.05)
         {
             _lastAppliedR = nextR;
@@ -1381,11 +1382,6 @@ public partial class DynamicIslandWindow : Window
         CapsuleScale.ScaleY = Math.Clamp(_scaleYSpring.Position, 0.6, 1.35);
         CapsuleTranslate.X = _offsetXSpring.Position;
         CapsuleTranslate.Y = _offsetYSpring.Position;
-
-        if (_visualState == IslandVisualState.HudGauge)
-        {
-            HudFillBar.Width = Math.Clamp(_hudFillWidthSpring.Position, 4.0, 158.0);
-        }
 
         if (!anyMoving)
         {
