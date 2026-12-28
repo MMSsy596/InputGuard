@@ -41,19 +41,34 @@ internal sealed record RecordingPicture(string Name, nint Handle, uint ProcessId
         return ProcessId == pid && NativeMethods.IsWindowVisible(Handle) && !NativeMethods.IsIconic(Handle);
     }
 
-    public string Filter(bool preview)
+    public string Filter(bool preview, string? pixelFormat = null)
     {
         if (!Available()) throw new InvalidOperationException("Nguồn hình đã đóng, thu nhỏ hoặc thay đổi. Hãy chọn lại.");
         string target = ProcessId == 0 ? $"hmonitor={Handle}" : $"hwnd={Handle}";
         string filter = $"gfxcapture={target}:display_border=1:max_framerate=30:resize_mode=scale_aspect,hwdownload,format=bgra";
         if (Region is Rectangle rect)
             filter += $",crop={rect.Width}:{rect.Height}:{rect.X - Bounds.X}:{rect.Y - Bounds.Y}:exact=1";
-        return filter + (preview ? ",scale=480:-2" : ",pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p") + "[v]";
+        string pixFmt = string.IsNullOrEmpty(pixelFormat) ? "yuv420p" : pixelFormat;
+        return filter + (preview ? ",scale=480:-2" : $",pad=ceil(iw/2)*2:ceil(ih/2)*2,format={pixFmt}") + "[v]";
     }
 }
 
 internal sealed class RecorderService
 {
+    private readonly record struct VideoEncoderProfile(string Name, string PixelFormat, string[] Options);
+
+    private static readonly VideoEncoderProfile SoftwareEncoder = new(
+        "libx264", "yuv420p", ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-threads", "2"]);
+
+    private static readonly VideoEncoderProfile[] HardwareEncoders =
+    [
+        new("h264_nvenc", "nv12", ["-c:v", "h264_nvenc", "-preset", "p1", "-cq", "24"]),
+        new("h264_qsv", "nv12", ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "24"]),
+        new("h264_amf", "nv12", ["-c:v", "h264_amf", "-quality", "speed", "-qp_i", "24", "-qp_p", "24"])
+    ];
+
+    private static readonly Lazy<VideoEncoderProfile> SelectedEncoder = new(DetectBestVideoEncoder);
+
     private readonly RecordingPicture? _picture;
     private readonly RecordingAudioSource? _sound;
     private readonly RecordingAudioSource? _microphone;
@@ -118,13 +133,43 @@ internal sealed class RecorderService
         }
     }
 
+    private static VideoEncoderProfile DetectBestVideoEncoder()
+    {
+        foreach (var candidate in HardwareEncoders)
+        {
+            try
+            {
+                var info = Command(
+                    "-f", "lavfi", "-i", "color=c=black:s=256x256:r=30:d=0.1",
+                    "-frames:v", "1", "-pix_fmt", candidate.PixelFormat,
+                    "-c:v", candidate.Name, "-f", "null", "-");
+                using var process = Process.Start(info);
+                if (process is null) continue;
+                if (!process.WaitForExit(4000))
+                {
+                    process.Kill();
+                    continue;
+                }
+                if (process.ExitCode == 0) return candidate;
+            }
+            catch
+            {
+                // Hardware encoder unavailable; try next candidate
+            }
+        }
+        return SoftwareEncoder;
+    }
+
     public async Task StartAsync(CancellationToken token)
     {
         if (_picture == null && _sound == null && _microphone == null)
             throw new InvalidOperationException("Hãy chọn nguồn âm thanh.");
         if (_sound?.Exited == true) throw new InvalidOperationException("Ứng dụng phát tiếng đã đóng. Hãy chọn lại nguồn.");
+        VideoEncoderProfile encoder = _picture != null
+            ? await Task.Run(() => SelectedEncoder.Value, token).ConfigureAwait(false)
+            : SoftwareEncoder;
         var args = new List<string>();
-        if (_picture != null) args.AddRange(["-filter_complex", _picture.Filter(false)]);
+        if (_picture != null) args.AddRange(["-filter_complex", _picture.Filter(false, encoder.PixelFormat)]);
         Directory.CreateDirectory(_directory);
         string part = Path.Combine(_directory, $"{_parts.Count:D4}{Path.GetExtension(_destination)}");
         try
@@ -138,7 +183,11 @@ internal sealed class RecorderService
                     "-probesize", "32", "-analyzeduration", "1", "-i", @"\\.\pipe\" + _audio.PipeName]);
             }
             if (_picture != null)
-                args.AddRange(["-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-r", "30"]);
+            {
+                args.AddRange(["-map", "[v]"]);
+                args.AddRange(encoder.Options);
+                args.AddRange(["-r", "30"]);
+            }
             if (_audio != null) args.AddRange(["-map", "0:a", "-c:a", "aac", "-b:a", "160k"]);
             args.AddRange(["-progress", "pipe:1", "-stats_period", "0.2", part]);
             token.ThrowIfCancellationRequested();
