@@ -188,16 +188,17 @@ public partial class RecorderWindow : Window
                 bool audioOnly = Kind == "audio";
                 if (!audioOnly && SelectedPicture == null) throw new InvalidOperationException("Chọn nguồn hình trước khi quay.");
                 if (audioOnly && sound == null && mic == null) throw new InvalidOperationException("Chọn tiếng ứng dụng, loa hoặc micro.");
+                string expectedExt = audioOnly ? ".m4a" : ".mp4";
                 var dialog = new Microsoft.Win32.SaveFileDialog
                 {
                     FileName = $"InputGuard_{DateTime.Now:yyyyMMdd_HHmmss}",
                     Filter = audioOnly ? "Âm thanh M4A|*.m4a" : "Video MP4|*.mp4",
-                    DefaultExt = audioOnly ? ".m4a" : ".mp4",
+                    DefaultExt = expectedExt,
                     InitialDirectory = Environment.GetFolderPath(audioOnly ? Environment.SpecialFolder.MyMusic : Environment.SpecialFolder.MyVideos)
                 };
                 if (dialog.ShowDialog(this) != true || _isLocked() || _closing.IsCancellationRequested) return;
-                if (!string.Equals(System.IO.Path.GetExtension(dialog.FileName), dialog.DefaultExt, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException($"Vui lòng lưu tệp với đuôi {dialog.DefaultExt}.");
+                if (!string.Equals(System.IO.Path.GetExtension(dialog.FileName), expectedExt, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Vui lòng lưu tệp với đuôi {expectedExt}.");
                 _path = dialog.FileName;
                 _session = new RecorderService(SelectedPicture, sound, mic, _path);
                 ClearPreview();
