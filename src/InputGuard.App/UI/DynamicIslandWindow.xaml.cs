@@ -1250,6 +1250,17 @@ public partial class DynamicIslandWindow : Window
             ? Math.Clamp((_targetMonitor?.WorkWidthDip ?? SystemParameters.WorkArea.Width) - 64.0, 420.0, 700.0)
             : 492.0;
 
+        if (_visualState == IslandVisualState.ExpandedDeck)
+        {
+            FrameworkElement activePage = _activeDeckPage == ExpandedDeckPage.ControlCenter
+                ? ControlCenterPage
+                : NotificationCenterPage;
+            double pageWidth = double.IsNaN(ExpandedDeckPanel.Width) ? maxMeasureWidth : ExpandedDeckPanel.Width;
+            activePage.Measure(new System.Windows.Size(pageWidth, double.PositiveInfinity));
+            ExpandedDeckPageStage.InvalidateMeasure();
+            ExpandedDeckPanel.InvalidateMeasure();
+        }
+
         activePanel.Measure(new System.Windows.Size(maxMeasureWidth, 590));
         double desiredW = Math.Clamp(Math.Ceiling(activePanel.DesiredSize.Width) + 4, 152, maxMeasureWidth);
         double desiredH = Math.Clamp(Math.Ceiling(activePanel.DesiredSize.Height) + 2, 34, 590);
